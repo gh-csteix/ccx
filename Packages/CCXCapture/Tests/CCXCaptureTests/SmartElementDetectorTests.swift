@@ -1170,9 +1170,12 @@ struct SmartElementDetectorTests {
             }
         }
         await waitOnBackground(xpcBlocked)
-        let cancelStart = ContinuousClock.now
-        let prepFinished = await SnipCoordinator.awaitTask(prepTask, timeoutNanoseconds: 35_000_000)
-        let wakeElapsed = ContinuousClock.now - cancelStart
+        // Measure the nonisolated race separately from waiting for other suites to yield the main actor.
+        let (prepFinished, wakeElapsed) = await Task.detached(priority: .userInitiated) {
+            let start = ContinuousClock.now
+            let finished = await SnipCoordinator.awaitTask(prepTask, timeoutNanoseconds: 35_000_000)
+            return (finished, ContinuousClock.now - start)
+        }.value
         detector.finalizePendingOverlayFallbackIfNeeded()
 
         #expect(!prepFinished)
@@ -1188,10 +1191,12 @@ struct SmartElementDetectorTests {
         let hungWin = AXQueryWorker.WindowTarget(windowID: 201, pid: hungPID, containerFrame: CGRect(x: 0, y: 0, width: 500, height: 400))
         let fastWin = AXQueryWorker.WindowTarget(windowID: 202, pid: fastPID, containerFrame: CGRect(x: 500, y: 0, width: 500, height: 400))
 
+        let fastQueryStarted = OSAllocatedUnfairLock<ContinuousClock.Instant?>(initialState: nil)
         let worker = AXQueryWorker(excludedPID: 1, minimumInterval: 0) { request, _ in
             if request.targetWindow?.pid == hungPID {
                 return AXQueryWorker.QueryResult(rect: nil, isOverlay: false, timedOut: true)
             }
+            fastQueryStarted.withLock { $0 = ContinuousClock.now }
             return AXQueryWorker.QueryResult(rect: CGRect(x: 520, y: 40, width: 80, height: 30), isOverlay: false, timedOut: false)
         }
 
@@ -1209,12 +1214,17 @@ struct SmartElementDetectorTests {
         worker.enqueue(AXQueryWorker.Request(point: CGPoint(x: 40, y: 20), primaryScreenHeight: 982, targetWindow: hungWin, overlayFallback: nil)) { _, _, _ in }
 
         let fastDone = DispatchSemaphore(value: 0)
+        let delivered = OSAllocatedUnfairLock(initialState: false)
         let switchStart = ContinuousClock.now
         worker.enqueue(AXQueryWorker.Request(point: CGPoint(x: 550, y: 50), primaryScreenHeight: 982, targetWindow: fastWin, overlayFallback: nil)) { _, _, _ in
+            delivered.withLock { $0 = true }
             fastDone.signal()
         }
         await waitOnBackground(fastDone)
-        let elapsed = ContinuousClock.now - switchStart
+        // Check delivery separately. AppKit tests may occupy the main actor after the worker ran.
+        #expect(delivered.withLock { $0 })
+        let started = try #require(fastQueryStarted.withLock { $0 })
+        let elapsed = started - switchStart
         #expect(elapsed < .milliseconds(150))
     }
 

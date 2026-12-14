@@ -112,25 +112,19 @@ struct OverlayLifecycleAndPerformanceTests {
             fallbackOverlayWindows: []
         )
 
+        let snapshot = try makeSnapshot()
+        let controller = SnipOverlayController(snapshots: [snapshot], detector: detector, onFinish: { _ in })
         weak var weakView: SnipOverlayView?
-        do {
-            let snapshot = try makeSnapshot()
-            let controller = SnipOverlayController(
-                snapshots: [snapshot],
-                detector: detector,
-                onFinish: { _ in }
-            )
+        // Scope temporary AppKit references independently of the test runner's run loop.
+        try autoreleasepool {
             let view = SnipOverlayView(snapshot: snapshot, topInset: 0)
             weakView = view
             controller.attachViewForTesting(view)
-
-            // Trigger an AX query on AXQueryWorker's background queue and wait until IPC is actively blocked.
             view.mouseMoved(with: try makeMouseEvent(type: .mouseMoved, at: CGPoint(x: 80, y: 70)))
-            await waitOnBackground(ipcStarted)
-
-            // Close overlay while AXQueryWorker still holds the completion closure off the main thread.
-            controller.close()
         }
+        await waitOnBackground(ipcStarted)
+        #expect(weakView != nil)
+        autoreleasepool { controller.close() }
 
         // `SnipOverlayView` must deallocate immediately on `@MainActor` BEFORE `releaseIPC` fires,
         // proving `AXQueryWorker` never strongly retains an `NSView` across queues.
