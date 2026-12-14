@@ -133,7 +133,10 @@ enum SettingsCopy {
     static var historyTitle: String { CCXL10n.text("History", zh: "截屏记录") }
     static var privateClipboardTitle: String { CCXL10n.text("Private Clipboard", zh: "隐私剪贴板") }
     static var privateClipboardSubtitle: String {
-        CCXL10n.text("Skip 3rd-party history apps", zh: "对第三方剪贴板工具隐身")
+        CCXL10n.resource("Ask apps to skip history", table: "Privacy")
+    }
+    static var privateClipboardHelp: String {
+        CCXL10n.resource("Copies stay on this Mac. Other apps can ignore private markers.", table: "Privacy")
     }
 
     static var permissionsTitle: String { CCXL10n.text("Permissions", zh: "系统权限") }

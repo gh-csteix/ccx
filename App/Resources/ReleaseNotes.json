@@ -1,6 +1,91 @@
 {
   "entries": [
     {
+      "version": "0.13.6",
+      "date": "2026-12-14",
+      "summary": {
+        "en": "Offline by default",
+        "zhHans": "默认离线，常驻更轻"
+      },
+      "sections": [
+        {
+          "kind": "security",
+          "items": [
+            {
+              "title": {
+                "en": "Offline updates",
+                "zhHans": "默认离线"
+              },
+              "detail": {
+                "en": "CCX starts offline, including after this upgrade. To check GitHub, choose Manual or an automatic mode in Settings → Updates.",
+                "zhHans": "本次升级后默认离线。如需连接 GitHub 检查版本，请在设置的更新方式中选择手动或自动。"
+              }
+            },
+            {
+              "title": {
+                "en": "Copies stay on this Mac",
+                "zhHans": "仅在本机拷贝"
+              },
+              "detail": {
+                "en": "CCX opts out of Universal Clipboard. The menu waits for you to pin before reading external text or file paths. Private Clipboard asks compatible history apps to skip copies.",
+                "zhHans": "CCX 拷贝的内容不参与通用剪贴板同步。点击贴图时才读取外部文字或文件路径。隐私剪贴板会请兼容的工具跳过记录。"
+              }
+            },
+            {
+              "title": {
+                "en": "Local Quick Save",
+                "zhHans": "本机快速保存"
+              },
+              "detail": {
+                "en": "Snips default to Pictures and recordings to Movies/CCX. Quick Save skips network shares and known cloud folders. Save As still uses the location you choose.",
+                "zhHans": "截屏默认存到“图片”，录屏默认存到“影片/CCX”。快速保存会跳过网络共享和已识别的云盘目录。另存为仍可自行选择位置。"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "improved",
+          "items": [
+            {
+              "title": {
+                "en": "Lighter startup",
+                "zhHans": "更快恢复截屏记录"
+              },
+              "detail": {
+                "en": "Recent Snips loads private previews of large captures. Copying, exporting and pinning still use the originals.",
+                "zhHans": "最近截屏通过本机小预览恢复大图，拷贝、导出和贴图仍使用原图。"
+              }
+            },
+            {
+              "title": {
+                "en": "Fewer background checks",
+                "zhHans": "减少后台唤醒"
+              },
+              "detail": {
+                "en": "The 24-hour timer waits for the oldest snip to expire. Opening the menu skips routine scans of temporary recordings.",
+                "zhHans": "24 小时清理按最早到期的截屏安排，打开菜单时无需反复扫描临时录屏目录。"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "fixed",
+          "items": [
+            {
+              "title": {
+                "en": "History at launch",
+                "zhHans": "启动时的截屏记录"
+              },
+              "detail": {
+                "en": "Capturing immediately after launch preserves earlier snips while history loads.",
+                "zhHans": "刚启动时立即截屏，也能保留正在恢复的旧记录。"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.13.5",
       "date": "2026-12-14",
       "summary": {

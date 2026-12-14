@@ -389,6 +389,7 @@ private struct ClipboardPrivacyRow: View {
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .accessibilityLabel(SettingsCopy.privateClipboardTitle)
+                .help(SettingsCopy.privateClipboardHelp)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7.5)

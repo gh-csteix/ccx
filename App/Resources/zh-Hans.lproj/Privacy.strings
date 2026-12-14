@@ -2,3 +2,5 @@
 "No network access" = "不联网";
 "Updates are offline. Choose Manual to check GitHub on demand." = "已停用联网更新。如需访问 GitHub 检查更新，请选择“手动”。";
 "Choose a writable local folder" = "请选择可写入的本机文件夹";
+"Ask apps to skip history" = "请兼容工具跳过记录";
+"Copies stay on this Mac. Other apps can ignore private markers." = "拷贝仅限本机。其他应用仍可忽略隐私标记并读取剪贴板。";

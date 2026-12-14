@@ -2,6 +2,20 @@
 
 All notable changes to **CCX (Control · Command · X)** are documented in this file.
 
+## [0.13.6] - 2026-12-14
+
+### Privacy
+
+- Updates default to Offline on first launch and on upgrade from the old preferences. Choose Manual, Auto-Check or Auto-Install to allow GitHub requests. Local release notes remain available.
+- CCX clipboard writes stay on this Mac. Private Clipboard markers are on by default. The pin tile reads only advertised types for external content until you request a pin.
+- Quick Save uses Pictures for snips and Movies/CCX for recordings by default. Remembered folders and file imports skip network mounts, common cloud storage roots, placeholders and symlinks.
+- Saved PNGs and recordings use owner-only permissions on supported volumes. Capture logs omit geometry, IDs, timestamps and raw error descriptions.
+
+### Performance and reliability
+
+- Reuse validated private previews to restore large disk-backed snips. Expire history on the next deadline and recheck after wake or a clock change.
+- Preserve prior history during startup captures, failed index replacements and memory pressure from new full-resolution images.
+
 ## [0.13.5] - 2026-12-14
 
 ### Improved

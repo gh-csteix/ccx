@@ -2,3 +2,5 @@
 "No network access" = "No network access";
 "Updates are offline. Choose Manual to check GitHub on demand." = "Updates are offline. Choose Manual to check GitHub on demand.";
 "Choose a writable local folder" = "Choose a writable local folder";
+"Ask apps to skip history" = "Ask apps to skip history";
+"Copies stay on this Mac. Other apps can ignore private markers." = "Copies stay on this Mac. Other apps can ignore private markers.";
