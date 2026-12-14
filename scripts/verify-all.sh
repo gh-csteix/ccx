@@ -105,6 +105,7 @@ if [[ "$RUN_BUILD" -eq 1 ]]; then
     -project CCX.xcodeproj \
     -scheme CCX \
     -configuration Debug \
+    -enableCodeCoverage YES \
     -destination "platform=macOS,arch=$ARCH" \
     -derivedDataPath .build/xcode \
     -only-testing:CCXTests \

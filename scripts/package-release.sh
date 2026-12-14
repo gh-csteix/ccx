@@ -20,6 +20,9 @@
 #   --no-zip                         Skip ZIP creation
 #   -h, --help                       Show this help text
 #
+# Notarized builds retain a private dSYM under .build/ for local symbolication.
+# Publish only the release archives, checksum manifest and its signature.
+#
 # Host note: Keychain signing, hdiutil DMG creation, spctl, and notarization require an
 # unsandboxed macOS host shell. Zero Team IDs or credentials are stored in this script.
 
@@ -884,6 +887,7 @@ if [[ ! -d "$BUILT_APP" || ! -x "$APP_BIN" ]]; then
 fi
 
 echo "==> Verifying built bundle"
+./scripts/check-release-binary.sh "$APP_BIN"
 
 # (a) Validate Info.plist syntax.
 plutil -lint "$INFO_PLIST" >/dev/null
@@ -1114,6 +1118,15 @@ if [[ -n "$NOTARIZE_MODE" ]]; then
   if [[ "$BUILD_DMG" -eq 1 && -f "$DMG_PATH" ]]; then
     spctl -a -t open --context context:primary-signature -vv "$DMG_PATH"
   fi
+  # Derived data is temporary. Keep matching debug symbols out of the public artifacts.
+  if [[ -L .build ]]; then
+    echo "error: refusing to retain debug symbols through a symlink" >&2
+    exit 1
+  fi
+  mkdir -p .build
+  SYMBOL_DIR="$(mktemp -d ".build/CCX-${VERSION}-${BUILD_NUMBER}-${ARCH_MODE}.symbols.XXXXXX")"
+  ditto -- "${BUILT_APP}.dSYM" "$SYMBOL_DIR/CCX.app.dSYM"
+  echo "    [ok] Local debug symbols saved in $SYMBOL_DIR"
 else
   spctl -a -t exec -vv "$DIST_APP" 2>&1 || true
 fi

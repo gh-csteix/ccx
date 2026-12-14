@@ -127,6 +127,8 @@ state what remains unverified.
 - For releases use `./scripts/bump-version.sh patch` for fixes, `minor` for new capabilities and `major` for breaking
   changes. Check the previous summary still fits the history row in both languages.
   Use `scripts/package-release.sh` for Universal `arm64` and `x86_64` distribution.
+- Enable coverage only for the host test action in `verify-all.sh`. Scheme-wide coverage also instruments normal
+  builds and embeds local paths. Keep `scripts/check-release-binary.sh` in both Release build paths.
 - Preserve `AppUpdateURLPolicy` checks on redirects. Test both allowed repository owners and the pinned numeric
   API path. Keep SHA-256, pinned Ed25519 when configured, pre-extraction ZIP validation, Developer ID, bundle and
   team identity, Hardened Runtime, entitlements, trusted timestamp, notarization and post-exit ownership and

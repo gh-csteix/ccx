@@ -105,6 +105,11 @@ the notarization environment file, API key and manifest signing key.
 
 - Run `./scripts/verify-all.sh --build` before packaging. Enable the [local Git checks](README.md#building-from-source)
   to scan staged and pushed changes. `./scripts/check-secrets.sh --all` audits tracked files.
+- Coverage is enabled explicitly for host tests. Both local Release builds and packaging run
+  `scripts/check-release-binary.sh` to reject LLVM coverage markers and common local build paths
+  in the executable before installation or notarization. Xcode strips the debug map before signing.
+  Notarized builds retain the matching dSYM in a private directory under `.build/`. It can contain source paths.
+  Keep it local and out of the release assets.
 - `./scripts/package-release.sh` builds signed universal DMG and ZIP artifacts and a checksum manifest by default.
   Use a fresh `--out-dir` for each version. Packaging does not publish a release.
 - For notarization, choose `--notarize <keychain-profile>` or `--notarize-env`. Both submit artifacts to Apple,

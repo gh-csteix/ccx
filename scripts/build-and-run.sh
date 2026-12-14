@@ -231,6 +231,9 @@ if [[ ! -d "$APP_PATH" ]]; then
   echo "error: build succeeded but $APP_PATH is missing" >&2
   exit 1
 fi
+if [[ "$CONFIGURATION" == Release ]]; then
+  ./scripts/check-release-binary.sh "$APP_PATH/Contents/MacOS/CCX"
+fi
 
 # Persist the bumped CURRENT_PROJECT_VERSION only after xcodebuild succeeds.
 if [[ "$BUMP_BUILD" -eq 1 ]]; then

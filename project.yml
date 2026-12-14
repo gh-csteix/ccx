@@ -82,11 +82,18 @@ targets:
         Release:
           ENABLE_HARDENED_RUNTIME: YES
           CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
+          # Keep the dSYM separate and strip local object paths before signing.
+          DEBUG_INFORMATION_FORMAT: "dwarf-with-dsym"
+          DEPLOYMENT_POSTPROCESSING: YES
+          STRIP_INSTALLED_PRODUCT: YES
+          STRIP_STYLE: debugging
           ARCHS: "$(ARCHS_STANDARD)"
           ONLY_ACTIVE_ARCH: NO
           OTHER_CODE_SIGN_FLAGS: "--timestamp"
     scheme:
-      gatherCoverageData: true
+      # Scheme-wide coverage also instruments normal builds, including local packages.
+      # verify-all.sh enables coverage explicitly for the host test action.
+      gatherCoverageData: false
       testTargets:
         - CCXTests
 
