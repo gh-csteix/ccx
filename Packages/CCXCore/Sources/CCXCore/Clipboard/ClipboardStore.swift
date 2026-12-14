@@ -551,14 +551,36 @@ public final class ClipboardStore {
             history.removeLast(history.count - maxHistoryCount)
         }
         guard maxHistoryMemoryBytes > 0, history.count > 1 else { return }
-        var totalBytes = 0
-        for entry in history {
-            let (next, overflow) = totalBytes.addingReportingOverflow(entry.estimatedMemoryBytes)
-            totalBytes = overflow ? Int.max : next
+        var totalBytes = Self.historyCost(history)
+        guard totalBytes > maxHistoryMemoryBytes else { return }
+
+        if shouldPersistHistoryToDisk, let newest = history.first, newest.hasInMemoryFullImage {
+            // Discarding lightweight disk entries cannot fix a backlog of full-size bitmaps.
+            // Bound pending pixels first, keeping the newest snip even when it alone is oversized.
+            var bitmapBytes = Self.historyCost(history.filter(\.hasInMemoryFullImage))
+            while bitmapBytes > maxHistoryMemoryBytes,
+                  let oldest = history.lastIndex(where: \.hasInMemoryFullImage), oldest > 0 {
+                let removed = history.remove(at: oldest)
+                bitmapBytes -= removed.estimatedMemoryBytes
+                totalBytes -= removed.estimatedMemoryBytes
+            }
+            if !history.dropFirst().contains(where: \.hasInMemoryFullImage) {
+                // The newest full bitmap already has a one-item exception. Charge its eventual
+                // thumbnail and fingerprint before deciding whether older originals must go.
+                let compact = Self.estimatedDiskBackedMemoryBytes(thumbnail: newest.thumbnail)
+                totalBytes -= max(0, newest.estimatedMemoryBytes - compact)
+            }
         }
         while history.count > 1, totalBytes > maxHistoryMemoryBytes {
             let removed = history.removeLast()
             totalBytes = max(0, totalBytes - removed.estimatedMemoryBytes)
+        }
+    }
+
+    private static func historyCost(_ entries: [SnipHistoryEntry]) -> Int {
+        entries.reduce(0) { running, entry in
+            let (total, overflow) = running.addingReportingOverflow(entry.estimatedMemoryBytes)
+            return overflow ? Int.max : total
         }
     }
 

@@ -100,4 +100,25 @@ final class SnipHistoryStartupTests: XCTestCase {
         store.flushPendingPersistence()
         XCTAssertEqual(try Data(contentsOf: oldURL), oldBytes)
     }
+
+    func testOversizedNewCaptureKeepsOlderDiskBackedEntries() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let seed = makeStore(directory, limit: 4)
+        for _ in 0..<2 { seed.recordSnip(image: try image(), scale: 1, screenRect: .zero) }
+        seed.flushPendingPersistence()
+        let existing = seed.history.map(\.id)
+        let store = ClipboardStore(
+            maxHistoryCount: 4, pasteboard: InMemoryClipboardPasteboard(),
+            historyDirectoryURL: directory, maxHistoryMemoryBytes: 1_048_576
+        )
+        try await awaitHistory(store, count: 2)
+        XCTAssertTrue(store.history.allSatisfy { !$0.hasInMemoryFullImage })
+        let large = try image(width: 2048, height: 1024)
+        let newest = try XCTUnwrap(store.recordSnip(image: large, scale: 1, screenRect: .zero))
+        store.flushPendingPersistence()
+        XCTAssertEqual(store.history.map(\.id), [newest.id] + existing)
+        XCTAssertEqual(try records(in: directory).map(\.id), [newest.id] + existing)
+        XCTAssertTrue(store.history.allSatisfy { $0.image != nil })
+    }
 }
