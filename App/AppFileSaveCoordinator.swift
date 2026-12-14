@@ -122,7 +122,10 @@ final class AppFileSaveCoordinator {
 
         let panel = NSSavePanel()
         panel.title = CCXL10n.text("Save Snip", zh: "保存截屏")
-        panel.directoryURL = preferredSaveDirectoryURL()
+        let directory = preferredSaveDirectoryURL()
+        if LocalFileAccess.isWritableDirectory(atPath: directory.path) {
+            panel.directoryURL = directory
+        }
         panel.allowedContentTypes = [.png]
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
@@ -148,7 +151,10 @@ final class AppFileSaveCoordinator {
                     self.drainPendingSavesIfIdle()
                     return
                 }
-                self.userDefaults.set(url.deletingLastPathComponent().path, forKey: Self.lastSaveDirectoryKey)
+                let directory = url.deletingLastPathComponent()
+                if LocalFileAccess.isWritableDirectory(atPath: directory.path) {
+                    self.userDefaults.set(directory.path, forKey: Self.lastSaveDirectoryKey)
+                }
 
                 let exportToken = self.activityArbiter.begin(.backgroundExport)
                 panelToken.end()
@@ -192,7 +198,7 @@ final class AppFileSaveCoordinator {
             defer { exportToken.end() }
             do {
                 try autoreleasepool {
-                    guard AtomicFileWriter.isWritableRealDirectory(atPath: directory.path) else {
+                    guard LocalFileAccess.isWritableDirectory(atPath: directory.path) else {
                         throw ClipboardStoreError.writeFailed
                     }
                     guard let pngData = ClipboardStore.encodePNG(image, scale: 1) else {
@@ -229,11 +235,12 @@ final class AppFileSaveCoordinator {
 
     func preferredSaveDirectoryURL() -> URL {
         if let savedPath = userDefaults.string(forKey: Self.lastSaveDirectoryKey),
-           AtomicFileWriter.isWritableRealDirectory(atPath: savedPath) {
+           LocalFileAccess.isWritableDirectory(atPath: savedPath) {
             return URL(fileURLWithPath: AtomicFileWriter.normalizedPath(savedPath), isDirectory: true)
         }
-        return FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Desktop", isDirectory: true)
+        // Desktop and Documents may be automatically synced with iCloud.
+        return FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Pictures", isDirectory: true)
     }
 
     func defaultRecordingsDirectoryURL() -> URL {
@@ -245,18 +252,17 @@ final class AppFileSaveCoordinator {
     func preferredRecordingsDirectoryURL(createIfNeeded: Bool = false) -> URL {
         if let savedPath = userDefaults.string(forKey: Self.recordingsDirectoryKey) {
             let normalized = AtomicFileWriter.normalizedPath(savedPath)
-            if AtomicFileWriter.isWritableRealDirectory(atPath: normalized) {
+            if LocalFileAccess.isWritableDirectory(atPath: normalized) {
                 return URL(fileURLWithPath: normalized, isDirectory: true)
             }
         }
 
         let defaultURL = defaultRecordingsDirectoryURL()
-        if createIfNeeded {
-            let normalized = AtomicFileWriter.normalizedPath(defaultURL.path)
-            var st = stat()
-            if Darwin.lstat(normalized, &st) != 0, errno == ENOENT {
-                try? FileManager.default.createDirectory(at: defaultURL, withIntermediateDirectories: true)
-            }
+        if createIfNeeded, LocalFileAccess.isWritableDirectory(atPath: defaultURL.deletingLastPathComponent().path),
+           !AtomicFileWriter.entryExistsOrSymlink(atPath: defaultURL.path) {
+            try? FileManager.default.createDirectory(
+                at: defaultURL, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700]
+            )
         }
         return defaultURL
     }
@@ -279,7 +285,7 @@ final class AppFileSaveCoordinator {
             return false
         }
         let normalizedSaved = AtomicFileWriter.normalizedPath(savedPath)
-        guard AtomicFileWriter.isWritableRealDirectory(atPath: normalizedSaved) else {
+        guard LocalFileAccess.isWritableDirectory(atPath: normalizedSaved) else {
             return false
         }
         let defaultPath = AtomicFileWriter.normalizedPath(defaultRecordingsDirectoryURL().path)
@@ -296,7 +302,7 @@ final class AppFileSaveCoordinator {
             displayPathForDirectory(directory),
             isUsingCustomRecordingsFolder
         )
-        guard AtomicFileWriter.isRealDirectory(atPath: directory.path),
+        guard LocalFileAccess.isWritableDirectory(atPath: directory.path),
               NSWorkspace.shared.open(directory)
         else {
             onNotice?(
@@ -351,7 +357,7 @@ final class AppFileSaveCoordinator {
         panel.allowsMultipleSelection = false
         panel.prompt = CCXL10n.text("Choose", zh: "选择")
         let currentDirectory = preferredRecordingsDirectoryURL(createIfNeeded: true)
-        if AtomicFileWriter.isRealDirectory(atPath: currentDirectory.path) {
+        if LocalFileAccess.isWritableDirectory(atPath: currentDirectory.path) {
             panel.directoryURL = currentDirectory
         }
         panel.level = .modalPanel
@@ -376,9 +382,9 @@ final class AppFileSaveCoordinator {
 
                 guard response == .OK, let url = panel.url else { return }
                 let normalizedPath = AtomicFileWriter.normalizedPath(url.path)
-                guard AtomicFileWriter.isWritableRealDirectory(atPath: normalizedPath) else {
+                guard LocalFileAccess.isWritableDirectory(atPath: normalizedPath) else {
                     self.onNotice?(
-                        CCXL10n.text("Selected Folder Cannot Be Used", zh: "无法使用所选文件夹"),
+                        CCXL10n.resource("Choose a writable local folder", table: "Privacy"),
                         "exclamationmark.triangle"
                     )
                     return
@@ -542,7 +548,7 @@ final class AppFileSaveCoordinator {
 
         let panel = NSSavePanel()
         panel.title = CCXL10n.text("Save \(result.format.label)", zh: "保存 \(result.format.label)")
-        if AtomicFileWriter.isRealDirectory(atPath: recordingsDirectory.path) {
+        if LocalFileAccess.isWritableDirectory(atPath: recordingsDirectory.path) {
             panel.directoryURL = recordingsDirectory
         }
         panel.allowedContentTypes = [result.format.utType]
@@ -586,7 +592,7 @@ final class AppFileSaveCoordinator {
         Task.detached(priority: .userInitiated) {
             defer { exportToken.end() }
             do {
-                guard AtomicFileWriter.isWritableRealDirectory(atPath: directory.path) else {
+                guard LocalFileAccess.isWritableDirectory(atPath: directory.path) else {
                     throw CocoaError(.fileWriteNoPermission)
                 }
                 let targetURL = try AtomicFileWriter.moveFileExclusively(

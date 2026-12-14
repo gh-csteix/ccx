@@ -227,24 +227,22 @@ extension ClipboardStore {
     /// Safely reads a regular image file URL (rejecting FIFOs, device nodes, directories, and
     /// files exceeding `maxDecodeFileBytes`) and decodes it with decompression-bomb guards.
     nonisolated static func decodeImageFile(at url: URL) -> (CGImage, CGFloat)? {
-        guard url.isFileURL else { return nil }
-        let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
-        guard fd >= 0 else { return nil }
-        defer { _ = Darwin.close(fd) }
+        guard let descriptor = LocalFileAccess.openImageFile(url) else { return nil }
+        defer { _ = Darwin.close(descriptor) }
 
-        var st = stat()
-        guard Darwin.fstat(fd, &st) == 0,
-              (st.st_mode & S_IFMT) == S_IFREG,
-              st.st_size > 0,
-              st.st_size <= Int64(maxDecodeFileBytes)
+        var status = stat()
+        guard Darwin.fstat(descriptor, &status) == 0,
+              (status.st_mode & S_IFMT) == S_IFREG,
+              status.st_size > 0,
+              status.st_size <= Int64(maxDecodeFileBytes)
         else { return nil }
 
         var data = Data()
-        data.reserveCapacity(Int(st.st_size))
+        data.reserveCapacity(Int(status.st_size))
         var chunk = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
             let bytesRead = chunk.withUnsafeMutableBytes { buf in
-                Darwin.read(fd, buf.baseAddress, buf.count)
+                Darwin.read(descriptor, buf.baseAddress, buf.count)
             }
             if bytesRead > 0 {
                 if data.count + bytesRead > maxDecodeFileBytes { return nil }

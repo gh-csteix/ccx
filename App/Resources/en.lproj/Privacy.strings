@@ -1,3 +1,4 @@
 "Offline" = "Offline";
 "No network access" = "No network access";
 "Updates are offline. Choose Manual to check GitHub on demand." = "Updates are offline. Choose Manual to check GitHub on demand.";
+"Choose a writable local folder" = "Choose a writable local folder";

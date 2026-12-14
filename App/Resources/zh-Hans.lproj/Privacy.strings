@@ -1,3 +1,4 @@
 "Offline" = "离线";
 "No network access" = "不联网";
 "Updates are offline. Choose Manual to check GitHub on demand." = "已停用联网更新。如需访问 GitHub 检查更新，请选择“手动”。";
+"Choose a writable local folder" = "请选择可写入的本机文件夹";

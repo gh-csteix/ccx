@@ -90,3 +90,34 @@ final class LocalClipboardTests: XCTestCase {
         XCTAssertEqual(other.peekPinBadge(), .text)
     }
 }
+
+extension LocalClipboardTests {
+    func testLocalPolicyRejectsNetworkAndCloudPathsBeforeOpeningAnything() throws {
+        for path in [
+            "https://example.invalid/sample.png", "file://server.invalid/Share/a.png", "file:///net/nas/a.png",
+            "file:///Network/Share/Photo.png", "file:///private/tmp/ccx-fixture/Library/Mobile%20Documents/a.png",
+            "file:///private/tmp/ccx-fixture/LIBRARY/CloudStorage/Drive/a.png", "file:///tmp/../net/host/file"
+        ] {
+            let url = try XCTUnwrap(URL(string: path))
+            XCTAssertNil(LocalFileAccess.candidatePath(url), path)
+        }
+        XCTAssertFalse(LocalFileAccess.isWritableDirectory(atPath: "/Volumes/CCX-Test-Unmounted-\(UUID())/Share"))
+    }
+
+    func testLocalPolicyAcceptsRegularFilesAndRejectsSymlinkAncestors() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let folder = root.appendingPathComponent("local")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let path = folder.appendingPathComponent("fixture.png")
+        try Data("fixture".utf8).write(to: path)
+        XCTAssertTrue(LocalFileAccess.isWritableDirectory(atPath: folder.path))
+        let descriptor = try XCTUnwrap(LocalFileAccess.openImageFile(path))
+        XCTAssertEqual(close(descriptor), 0)
+        let link = root.appendingPathComponent("alias")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: folder)
+        XCTAssertFalse(LocalFileAccess.isWritableDirectory(atPath: link.path))
+        XCTAssertNil(LocalFileAccess.openImageFile(link.appendingPathComponent("fixture.png")))
+        XCTAssertNil(LocalFileAccess.openImageFile(folder))
+    }
+}

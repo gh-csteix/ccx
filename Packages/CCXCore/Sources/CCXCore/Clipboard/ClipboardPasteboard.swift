@@ -195,28 +195,20 @@ internal final class SystemClipboardPasteboard: ClipboardPasteboard {
             return false
         }
 
-        let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard fd >= 0 else { return false }
-        defer { _ = Darwin.close(fd) }
+        guard let descriptor = LocalFileAccess.openImageFile(url) else { return false }
+        defer { _ = Darwin.close(descriptor) }
 
-        var fs = statfs()
-        guard Darwin.fstatfs(fd, &fs) == 0,
-              (fs.f_flags & UInt32(MNT_LOCAL)) != 0
-        else {
-            return false
-        }
-
-        var st = stat()
-        guard Darwin.fstat(fd, &st) == 0,
-              (st.st_mode & S_IFMT) == S_IFREG,
-              st.st_size >= 8
+        var status = stat()
+        guard Darwin.fstat(descriptor, &status) == 0,
+              (status.st_mode & S_IFMT) == S_IFREG,
+              status.st_size >= 8
         else {
             return false
         }
 
         var header = [UInt8](repeating: 0, count: 16)
         let bytesRead = header.withUnsafeMutableBytes { buf in
-            Darwin.read(fd, buf.baseAddress, buf.count)
+            Darwin.read(descriptor, buf.baseAddress, buf.count)
         }
         guard bytesRead >= 4 else { return false }
         return matchesImageMagicHeader(header, count: bytesRead)
@@ -271,15 +263,10 @@ internal final class SystemClipboardPasteboard: ClipboardPasteboard {
             return []
         }
         return nsURLs.compactMap { nsURL -> URL? in
-            guard nsURL.isFileURL else { return nil }
-            let resolved: URL
-            if nsURL.isFileReferenceURL() {
-                guard let pathURL = nsURL.filePathURL else { return nil }
-                resolved = pathURL
-            } else {
-                resolved = nsURL as URL
-            }
-            return Self.isImageFileURLWithoutRemoteProbe(resolved) ? resolved : nil
+            guard nsURL.isFileURL, !nsURL.isFileReferenceURL() else { return nil }
+            let url = nsURL as URL
+            guard LocalFileAccess.candidatePath(url) != nil else { return nil }
+            return Self.isImageFileURLWithoutRemoteProbe(url) ? url : nil
         }
     }
 }

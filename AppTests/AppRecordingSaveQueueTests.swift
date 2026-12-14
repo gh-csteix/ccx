@@ -31,6 +31,33 @@ final class AppRecordingSaveQueueTests: XCTestCase {
         try await super.tearDown()
     }
 
+    func testOnlyLocalSaveLocationsAreReused() throws {
+        let coordinator = AppFileSaveCoordinator(
+            clipboardStore: ClipboardStore(pasteboard: InMemoryClipboardPasteboard()),
+            activityArbiter: ActivityArbiter(), userDefaults: userDefaults
+        )
+        let pictures = try XCTUnwrap(FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask).first)
+        let movies = coordinator.defaultRecordingsDirectoryURL()
+        XCTAssertEqual(coordinator.preferredSaveDirectoryURL().path, pictures.path)
+        for key in ["CCXLastSaveDirectory", "CCXRecordingsDirectory"] {
+            userDefaults.set(tempRoot.path, forKey: key)
+        }
+        XCTAssertEqual(coordinator.preferredSaveDirectoryURL().path, tempRoot.path)
+        XCTAssertEqual(coordinator.preferredRecordingsDirectoryURL().path, tempRoot.path)
+        XCTAssertTrue(coordinator.isUsingCustomRecordingsFolder)
+
+        let provider = tempRoot.appendingPathComponent("Library/CloudStorage/CCXFixture", isDirectory: true)
+        try FileManager.default.createDirectory(at: provider, withIntermediateDirectories: true)
+        for path in [provider.path, "/net/nas/share", "/Volumes/CCX-Missing-\(UUID())/out"] {
+            for key in ["CCXLastSaveDirectory", "CCXRecordingsDirectory"] {
+                userDefaults.set(path, forKey: key)
+            }
+            XCTAssertEqual(coordinator.preferredSaveDirectoryURL().path, pictures.path)
+            XCTAssertEqual(coordinator.preferredRecordingsDirectoryURL().path, movies.path)
+            XCTAssertFalse(coordinator.isUsingCustomRecordingsFolder)
+        }
+    }
+
     private func makeRecordingResult(
         name: String,
         format: RecordingFormat = .mp4,
