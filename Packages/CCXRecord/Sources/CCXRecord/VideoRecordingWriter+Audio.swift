@@ -145,7 +145,7 @@ extension VideoRecordingWriter {
             interleavedStereoFloat32: samples,
             pts: pts
         ) else {
-            Self.logger.warning("Failed to build PCM sample buffer at pts=\(pts.seconds)")
+            Self.logger.warning("Failed to build PCM sample buffer")
             return
         }
         if audioInput.append(pcmBuffer) {

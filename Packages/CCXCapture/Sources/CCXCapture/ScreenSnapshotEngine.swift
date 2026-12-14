@@ -150,7 +150,7 @@ public enum ScreenSnapshotEngine {
                     )
                 } catch {
                     if !Task.isCancelled {
-                        logger.error("Display \(geometry.displayID) capture failed: \(error.localizedDescription)")
+                        logger.error("Display capture failed")
                     }
                     throw error
                 }
@@ -158,7 +158,7 @@ public enum ScreenSnapshotEngine {
         }
         let snapshots = try await collectSnapshots(jobs, preferredDisplayID: preferredDisplayID)
         if snapshots.count < jobs.count {
-            logger.warning("Continuing with \(snapshots.count) of \(jobs.count) displays")
+            logger.warning("Continuing with a partial display capture")
         }
         return DisplayCaptureSession(snapshots: snapshots, shareableWindows: shareableWindows)
     }
@@ -320,7 +320,7 @@ public enum ScreenSnapshotEngine {
                 pointPixelScale: effectiveScale
             )
         } catch {
-            logger.debug("Window silhouette capture failed for window \(window.windowID): \(error.localizedDescription)")
+            logger.debug("Window silhouette capture failed")
             return nil
         }
     }
@@ -363,7 +363,7 @@ public enum ScreenSnapshotEngine {
                 if isPermissionDeniedError(error) || error is CancellationError || Task.isCancelled {
                     throw error
                 }
-                logger.warning("macOS 26 captureScreenshot failed, falling back to captureImage: \(error.localizedDescription)")
+                logger.warning("macOS 26 captureScreenshot failed, falling back to captureImage")
             }
         }
 

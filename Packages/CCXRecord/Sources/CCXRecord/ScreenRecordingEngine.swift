@@ -101,7 +101,7 @@ public final class ScreenRecordingEngine {
             if !isStopped,
                effectiveSettings.effectiveMicrophone,
                !Self.isPermissionDeniedError(error) {
-                Self.logger.warning("Stream start failed with microphone enabled; retrying without microphone: \(error.localizedDescription)")
+                Self.logger.warning("Retrying stream start without the microphone")
                 if let failedWriter = videoWriter {
                     videoWriter = nil
                     await Task.detached(priority: .userInitiated) {
@@ -336,7 +336,7 @@ public final class ScreenRecordingEngine {
             encoder.onError = { [weak self] error in
                 Task { @MainActor [weak self] in
                     guard let self, !self.isStopped else { return }
-                    Self.logger.error("GIF encoder failed mid-recording: \(error.localizedDescription)")
+                    Self.logger.error("GIF encoder failed mid-recording")
                     let report = self.onWriterError ?? self.onUnexpectedStop
                     self.cancel()
                     report?(error)
@@ -380,7 +380,7 @@ public final class ScreenRecordingEngine {
             writer.onError = { [weak self] error in
                 Task { @MainActor [weak self] in
                     guard let self, !self.isStopped else { return }
-                    Self.logger.error("Video writer failed mid-recording: \(error.localizedDescription)")
+                    Self.logger.error("Video writer failed mid-recording")
                     let report = self.onWriterError ?? self.onUnexpectedStop
                     self.cancel()
                     report?(error)
@@ -455,7 +455,7 @@ public final class ScreenRecordingEngine {
             onError: { [weak self] error in
                 Task { @MainActor [weak self] in
                     guard let self, !self.isStopped else { return }
-                    Self.logger.error("Recording stream stopped unexpectedly: \(error.localizedDescription)")
+                    Self.logger.error("Recording stream stopped unexpectedly")
                     self.onUnexpectedStop?(error)
                 }
             }

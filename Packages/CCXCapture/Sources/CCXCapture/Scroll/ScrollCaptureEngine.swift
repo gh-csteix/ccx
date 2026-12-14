@@ -114,15 +114,6 @@ public final class ScrollCaptureEngine {
         config.minimumFrameInterval = CMTime(value: 1, timescale: 20)
         config.queueDepth = 3
 
-        let sourceRectDescription = NSStringFromRect(config.sourceRect)
-        let streamWidth = config.width
-        let streamHeight = config.height
-        let fallbackWidth = fallbackInitialImage.width
-        let fallbackHeight = fallbackInitialImage.height
-        Self.logger.info(
-            "Starting scroll stream sourceRect=\(sourceRectDescription, privacy: .public) config=\(streamWidth)x\(streamHeight) fallback=\(fallbackWidth)x\(fallbackHeight)"
-        )
-
         let stitchWorker = self.worker
         let handler = StreamOutputHandler(
             worker: stitchWorker,
@@ -135,7 +126,7 @@ public final class ScrollCaptureEngine {
             onStreamError: { [weak self] error in
                 Task { @MainActor [weak self] in
                     guard let self, !self.isStopped else { return }
-                    Self.logger.error("Scroll stream stopped with error: \(error.localizedDescription)")
+                    Self.logger.error("Scroll stream stopped with error")
                     self.onError?(error)
                 }
             }
@@ -235,7 +226,6 @@ private final class ScrollStitchWorker: @unchecked Sendable {
     private let gate: OSAllocatedUnfairLock<GateState>
     private let stitcher: ScrollImageStitcher
     private var hasReceivedStreamFrame = false
-    private var rejectedFrameCount = 0
     private var consecutiveMisalignedCount = 0
     private var lastPreviewUptime: TimeInterval = 0
 
@@ -253,7 +243,6 @@ private final class ScrollStitchWorker: @unchecked Sendable {
             queue.async { [weak self] in
                 if let self, !self.cancelled(), let frame = ScrollFrameBuffer(cgImage: cgImage) {
                     self.hasReceivedStreamFrame = false
-                    self.rejectedFrameCount = 0
                     self.consecutiveMisalignedCount = 0
                     self.lastPreviewUptime = 0
                     self.stitcher.seed(frame)
@@ -304,9 +293,6 @@ private final class ScrollStitchWorker: @unchecked Sendable {
                 if self.stitcher.stitchedFrameCount <= 1 {
                     let previousSize = (self.stitcher.width, self.stitcher.totalStitchedHeight)
                     self.stitcher.seed(frame)
-                    Self.logger.info(
-                        "Seeded first stream frame \(frame.width)x\(frame.height) (fallback was \(previousSize.0)x\(previousSize.1))"
-                    )
                     if (self.stitcher.width, self.stitcher.totalStitchedHeight) != previousSize {
                         let progress = self.makeProgress(includePreview: true, forcePreview: true)
                         onUpdate(progress)
@@ -317,7 +303,6 @@ private final class ScrollStitchWorker: @unchecked Sendable {
 
             switch self.stitcher.appendWithResult(frame) {
             case .stitched:
-                self.rejectedFrameCount = 0
                 self.consecutiveMisalignedCount = 0
                 let progress = self.makeProgress(includePreview: true, forcePreview: self.stitcher.isAtHeightLimit)
                 onUpdate(progress)
@@ -328,16 +313,10 @@ private final class ScrollStitchWorker: @unchecked Sendable {
                 let progress = self.makeProgress(includePreview: false, guidance: .none)
                 onUpdate(progress)
             case .misaligned, .dimensionMismatch:
-                self.rejectedFrameCount += 1
                 self.consecutiveMisalignedCount += 1
                 if self.consecutiveMisalignedCount == 3 {
                     let progress = self.makeProgress(includePreview: false, guidance: .scrollSlower)
                     onUpdate(progress)
-                }
-                if self.rejectedFrameCount == 1 || self.rejectedFrameCount % 20 == 0 {
-                    Self.logger.debug(
-                        "Rejected scroll frame #\(self.rejectedFrameCount) size=\(frame.width)x\(frame.height) stitcher=\(self.stitcher.width)x\(self.stitcher.totalStitchedHeight)"
-                    )
                 }
             }
         }

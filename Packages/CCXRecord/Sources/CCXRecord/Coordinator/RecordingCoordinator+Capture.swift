@@ -200,14 +200,14 @@ extension RecordingCoordinator {
             }
             newEngine.onWriterError = { [weak self] error in
                 guard let self, self.isSessionActive, self.sessionGeneration == generation else { return }
-                Self.logger.error("Recording writer error: \(error.localizedDescription)")
+                Self.logger.error("Recording writer error")
                 self.tearDown(outcome: .failed(Self.userFacingErrorMessage(for: error)), deleteStagedFile: true)
             }
             newEngine.onUnexpectedStop = { [weak self] error in
                 guard let self, self.isSessionActive, self.sessionGeneration == generation else { return }
                 if case .finalizing = self.phase { return }
                 if case .completed = self.phase { return }
-                Self.logger.error("Recording stream error: \(error.localizedDescription)")
+                Self.logger.error("Recording stream error")
                 if Self.isPermissionDeniedError(error) {
                     PermissionManager.setScreenRecordingVerified(false)
                     self.tearDown(outcome: .permissionDenied, deleteStagedFile: true)

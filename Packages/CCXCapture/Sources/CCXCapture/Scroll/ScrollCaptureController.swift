@@ -319,7 +319,7 @@ final class ScrollCaptureController {
                 }
             } catch {
                 guard let self, !self.isClosed, !Task.isCancelled else { return }
-                Self.logger.error("Failed to start scroll capture: \(error.localizedDescription)")
+                Self.logger.error("Failed to start scroll capture")
                 self.cancelWithError(error)
             }
         }

@@ -124,10 +124,10 @@ public final class SnipCoordinator {
                 guard let self, !Task.isCancelled else { return }
                 if ScreenSnapshotEngine.isPermissionDeniedError(error) {
                     PermissionManager.setScreenRecordingVerified(false)
-                    Self.logger.error("ScreenCaptureKit permission denied: \(error.localizedDescription)")
+                    Self.logger.error("ScreenCaptureKit permission denied")
                     self.finish(.permissionDenied)
                 } else {
-                    Self.logger.error("Snapshot failed: \(error.localizedDescription)")
+                    Self.logger.error("Snapshot failed")
                     self.finish(.failed(ScreenSnapshotEngine.userFacingErrorMessage(for: error)))
                 }
             }

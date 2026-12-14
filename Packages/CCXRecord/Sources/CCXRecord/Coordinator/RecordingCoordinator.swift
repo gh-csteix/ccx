@@ -428,7 +428,7 @@ public final class RecordingCoordinator {
                     self.tearDown(outcome: .cancelled, deleteStagedFile: true)
                     return
                 }
-                Self.logger.error("Failed to finalize recording: \(error.localizedDescription)")
+                Self.logger.error("Failed to finalize recording")
                 if Self.isPermissionDeniedError(error) {
                     PermissionManager.setScreenRecordingVerified(false)
                     self.tearDown(outcome: .permissionDenied, deleteStagedFile: true)

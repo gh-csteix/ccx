@@ -667,9 +667,7 @@ public final class VideoRecordingWriter: @unchecked Sendable {
         } else {
             reportWriterFailureIfNeeded()
             if writer.status != .failed {
-                Self.logger.warning(
-                    "Failed to append video frame at pts=\(decision.adjustedPTS.seconds) (status=\(self.writer.status.rawValue))"
-                )
+                Self.logger.warning("Failed to append video frame")
             }
         }
     }
@@ -692,7 +690,7 @@ public final class VideoRecordingWriter: @unchecked Sendable {
                 state.items.removeAll()
                 state.pendingSampleCount = 0
             }
-            Self.logger.error("AVAssetWriter failed mid-recording: \(error.localizedDescription)")
+            Self.logger.error("AVAssetWriter failed mid-recording")
             callback(error)
         }
     }
