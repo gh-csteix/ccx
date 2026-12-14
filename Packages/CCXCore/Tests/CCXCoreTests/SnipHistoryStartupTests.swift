@@ -1,4 +1,5 @@
 import AppKit
+import os
 @testable import CCXCore
 import XCTest
 
@@ -287,5 +288,76 @@ extension SnipHistoryStartupTests {
         try await awaitHistory(warm, count: 2)
         XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path))
         XCTAssertTrue(warm.history.allSatisfy { $0.originalPNG() != nil })
+    }
+}
+
+extension SnipHistoryStartupTests {
+    func testDeadlineOnlyChangesWhenEarliestEntryChangesAndIdleMenusDoNoWork() throws {
+        let store = ClipboardStore(pasteboard: InMemoryClipboardPasteboard())
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let time = OSAllocatedUnfairLock(initialState: start)
+        store.nowProvider = { time.withLock { $0 } }
+        store.retentionPolicy = .clearAfter24Hours
+        var scans = 0
+        store.onExpiredEntriesPruned = { scans += 1 }
+        store.pruneExpiredHistoryIfDue()
+        _ = store.recordSnip(image: try image(), scale: 1, screenRect: .zero)
+        let timer = try XCTUnwrap(store.expirationTimerForTesting)
+        time.withLock { $0 = start.addingTimeInterval(3_600) }
+        let newer = try XCTUnwrap(store.recordSnip(image: image(gray: 0.8), scale: 1, screenRect: .zero))
+        for _ in 0..<100 { store.pruneExpiredHistoryIfDue() }
+        XCTAssertTrue(timer === store.expirationTimerForTesting)
+        XCTAssertEqual(scans, 0)
+
+        time.withLock { $0 = start.addingTimeInterval(86_400) }
+        store.pruneExpiredHistoryIfDue()
+        XCTAssertEqual(store.history.map(\.id), [newer.id])
+        XCTAssertEqual(scans, 1)
+        XCTAssertFalse(timer.isValid)
+        let next = try XCTUnwrap(store.expirationTimerForTesting)
+        XCTAssertEqual(next.fireDate.timeIntervalSinceNow, 3_600, accuracy: 2)
+        time.withLock { $0 = start.addingTimeInterval(84_000) }
+        store.handleExpirationClockChange()
+        XCTAssertFalse(next.isValid)
+        let adjusted = try XCTUnwrap(store.expirationTimerForTesting)
+        XCTAssertEqual(adjusted.fireDate.timeIntervalSinceNow, 6_000, accuracy: 2)
+
+        time.withLock { $0 = start.addingTimeInterval(120_000) }
+        store.handleExpirationClockChange()
+        XCTAssertTrue(store.history.isEmpty)
+        XCTAssertNil(store.expirationTimerForTesting)
+        store.handleExpirationClockChange()
+        XCTAssertEqual(scans, 4, "Wake must also recheck temporary recordings with empty history")
+        store.handleApplicationWillTerminate()
+        store.handleExpirationClockChange()
+        XCTAssertEqual(scans, 4)
+        XCTAssertNil(store.expirationTimerForTesting)
+    }
+
+    func testExpiredOriginalAndPreviewPrunedBeforeStartupDelivery() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = "CCX.expired.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            defaults.removePersistentDomain(forName: suite)
+        }
+        let initial = ClipboardStore(
+            pasteboard: InMemoryClipboardPasteboard(), historyDirectoryURL: directory, userDefaults: defaults
+        )
+        let old = Date().addingTimeInterval(-90_000)
+        initial.nowProvider = { old }
+        initial.retentionPolicy = .clearAfter24Hours
+        let entry = try XCTUnwrap(initial.recordSnip(image: image(width: 2_048, height: 1_024), scale: 1, screenRect: .zero))
+        initial.handleApplicationWillTerminate()
+        let preview = directory.appendingPathComponent(SnipHistoryPreviews.name(for: entry.id))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: preview.path))
+        let restored = ClipboardStore(
+            pasteboard: InMemoryClipboardPasteboard(), historyDirectoryURL: directory, userDefaults: defaults
+        )
+        // No main actor yield. The I/O queue must discard expired files on its own.
+        restored.flushPendingPersistence()
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+        XCTAssertNil(restored.expirationTimerForTesting)
     }
 }

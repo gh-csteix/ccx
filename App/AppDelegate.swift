@@ -263,7 +263,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuBarController.onPanelVisibilityChanged = { [weak self] visible in
             self?.activityArbiter.setCondition(.menuBarPopover, active: visible)
             if visible {
-                self?.clipboardStore.pruneExpiredHistoryIfNeeded()
+                self?.clipboardStore.pruneExpiredHistoryIfDue()
             }
         }
         menuBarController.updateSnipHotKey(

@@ -156,6 +156,7 @@ final class SnipHistoryDiskStore: Sendable {
     func loadAll(
         maxCount: Int,
         maxTotalMemoryBytes: Int = ClipboardStore.defaultMaxHistoryMemoryBytes,
+        expiredThrough: Date? = nil,
         completion: @escaping @Sendable ([SnipHistoryEntry]) -> Void
     ) {
         ioQueue.async { [self] in
@@ -195,6 +196,11 @@ final class SnipHistoryDiskStore: Sendable {
             for record in records.prefix(maxCount) {
                 var reachedBudget = false
                 autoreleasepool {
+                    // Discard expired records before reading pixels or generating previews.
+                    if let expiredThrough, record.timestamp <= expiredThrough {
+                        needsCleanup = true
+                        return
+                    }
                     guard seenIDs.insert(record.id).inserted else {
                         needsCleanup = true
                         return

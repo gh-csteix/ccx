@@ -1,7 +1,6 @@
 import AppKit
 import CoreGraphics
 import Foundation
-import os
 
 /// Pasteboard access plus a bounded, newest-first history of recent snips.
 @MainActor
@@ -10,10 +9,9 @@ public final class ClipboardStore {
     public nonisolated static let defaultMaxHistoryMemoryBytes = 160 * 1024 * 1024
     /// Expiration window applied when `retentionPolicy == .clearAfter24Hours`.
     public nonisolated static let retention24HoursInterval: TimeInterval = 24 * 60 * 60
-    /// Default periodic background check interval for `.clearAfter24Hours` pruning (1 hour).
-    public nonisolated static let defaultExpirationTimerInterval: TimeInterval = 3_600
-    /// Default low-power timer coalescing tolerance for `.clearAfter24Hours` pruning (10 minutes).
-    public nonisolated static let defaultExpirationTimerTolerance: TimeInterval = 600
+    /// Safety cap on the delay for a single expiration, including after a clock rollback.
+    public nonisolated static let defaultExpirationTimerInterval = retention24HoursInterval
+    public nonisolated static let defaultExpirationTimerTolerance: TimeInterval = 5
     /// Convention pasteboard marker honored by 3rd-party clipboard managers (Paste, Raycast, Maccy, Alfred)
     /// to skip indexing transient or private copies.
     public nonisolated static let transientPasteboardType = NSPasteboard.PasteboardType("org.nspasteboard.TransientType")
@@ -39,7 +37,7 @@ public final class ClipboardStore {
 
     public let maxHistoryCount: Int
     public let maxHistoryMemoryBytes: Int
-    /// Interval at which `.clearAfter24Hours` periodically prunes expired snips in the background.
+    /// Maximum delay before re-evaluating the earliest 24-hour expiration.
     public let expirationTimerInterval: TimeInterval
     /// Controls how long recent snips remain stored on disk and in memory.
     public var retentionPolicy: SnipHistoryRetention {
@@ -77,7 +75,7 @@ public final class ClipboardStore {
     /// Invoked on the main actor whenever `history` changes (snip recorded, cleared, or loaded from disk).
     public var onHistoryChanged: (() -> Void)?
     /// Invoked on the main actor whenever `pruneExpiredHistoryIfNeeded` runs under `.clearAfter24Hours`
-    /// (including on the periodic 24-hour expiration timer) so callers can also prune aged temporary exports.
+    /// (including after wake and changes to the system clock) so callers can also prune aged temporary exports.
     public var onExpiredEntriesPruned: (() -> Void)?
 
     /// A promised image could not be supplied in either supported format.
@@ -89,8 +87,11 @@ public final class ClipboardStore {
     internal let pasteboard: any ClipboardPasteboard
     private let diskStore: SnipHistoryDiskStore?
     private let userDefaults: UserDefaults?
-    private let expirationTimerLock = OSAllocatedUnfairLock<UncheckedSendableBox<Timer>?>(initialState: nil)
-    private let teardownBag = TeardownBag()
+    private var expirationTimer: Timer?
+    private var expirationDeadline: Date?
+    private let timerCleanup = TeardownBag()
+    private var clockObservers: TeardownBag?
+    private var isTerminating = false
     private var clearGeneration: UInt64 = 0
     internal var cachedBadge: (changeCount: Int, badge: ClipboardPinBadge)?
     private var latestSnipPasteboardChangeCount: Int?
@@ -137,16 +138,6 @@ public final class ClipboardStore {
         self.retentionPolicy = Self.loadRetentionPolicy(from: userDefaults)
         self.concealFromClipboardManagers = (userDefaults?.object(forKey: Self.concealDefaultsKey) as? Bool) ?? true
 
-        let timerLock = self.expirationTimerLock
-        teardownBag.registerMainActor {
-            let timer = timerLock.withLock { box -> UncheckedSendableBox<Timer>? in
-                let current = box
-                box = nil
-                return current
-            }
-            timer?.value.invalidate()
-        }
-
         if let historyDirectoryURL, self.maxHistoryCount > 0 {
             let store = SnipHistoryDiskStore(directoryURL: historyDirectoryURL)
             self.diskStore = store
@@ -160,10 +151,6 @@ public final class ClipboardStore {
         }
 
         syncExpirationTimer()
-    }
-
-    deinit {
-        teardownBag.drain()
     }
 
     private static func loadRetentionPolicy(from defaults: UserDefaults?) -> SnipHistoryRetention {
@@ -181,7 +168,7 @@ public final class ClipboardStore {
 
     /// Exposed for tests verifying timer scheduling, tolerance, and deinit cleanup.
     internal var expirationTimerForTesting: Timer? {
-        expirationTimerLock.withLock { $0 }?.value
+        expirationTimer
     }
 
     /// Whether the pasteboard currently holds any clearable content (images, text, or file URLs such as MP4/MOV recordings).
@@ -449,12 +436,20 @@ public final class ClipboardStore {
         onHistoryChanged?()
     }
 
-    /// Removes entries older than 24 hours when `retentionPolicy == .clearAfter24Hours`.
+    /// A menu refresh must not start an unrelated scan of temporary recording files.
+    public func pruneExpiredHistoryIfDue() {
+        guard let expirationDeadline else { return }
+        let now = nowProvider()
+        guard now >= expirationDeadline else { return }
+        pruneExpiredHistoryIfNeeded(now: now)
+    }
+
+    /// Removes entries at least 24 hours old when `retentionPolicy == .clearAfter24Hours`.
     public func pruneExpiredHistoryIfNeeded(now: Date = Date()) {
         guard retentionPolicy == .clearAfter24Hours else { return }
         let cutoff = now.addingTimeInterval(-Self.retention24HoursInterval)
         let originalCount = history.count
-        history.removeAll { $0.timestamp < cutoff }
+        history.removeAll { $0.timestamp <= cutoff }
         if history.count != originalCount {
             if history.isEmpty {
                 latestSnipPasteboardChangeCount = nil
@@ -462,7 +457,7 @@ public final class ClipboardStore {
             syncExpirationTimer()
             diskStore?.saveManifestOnly(currentManifest())
             onHistoryChanged?()
-        } else if history.isEmpty {
+        } else {
             syncExpirationTimer()
         }
         onExpiredEntriesPruned?()
@@ -470,6 +465,8 @@ public final class ClipboardStore {
 
     /// Flushes or purges history on application termination according to `retentionPolicy`.
     public func handleApplicationWillTerminate() {
+        isTerminating = true
+        clockObservers = nil
         stopExpirationTimer()
         if retentionPolicy != .clearOnQuit && retentionPolicy != .disabled {
             (pasteboard as? SystemClipboardPasteboard)?.materializePendingImage()
@@ -492,51 +489,60 @@ public final class ClipboardStore {
     }
 
     private func syncExpirationTimer() {
-        if retentionPolicy == .clearAfter24Hours && !history.isEmpty {
-            startExpirationTimerIfNeeded()
-        } else {
+        guard !isTerminating, retentionPolicy == .clearAfter24Hours else {
+            clockObservers = nil
             stopExpirationTimer()
+            return
         }
-    }
-
-    private func startExpirationTimerIfNeeded() {
-        let alreadyScheduled = expirationTimerLock.withLock { $0 != nil }
-        guard !alreadyScheduled else { return }
-
-        let interval = expirationTimerInterval
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            if Thread.isMainThread {
-                MainActor.assumeIsolated {
-                    self?.handleExpirationTimerFired()
-                }
-            } else {
-                Task { @MainActor [weak self] in
-                    self?.handleExpirationTimerFired()
-                }
+        // Recording files can still need a wake/clock recheck when snip history is empty.
+        if clockObservers == nil { observeClockChanges() }
+        guard let earliest = history.lazy.map(\.timestamp).min() else {
+            stopExpirationTimer()
+            return
+        }
+        let deadline = earliest.addingTimeInterval(Self.retention24HoursInterval)
+        guard expirationDeadline != deadline || expirationTimer?.isValid != true else { return }
+        stopExpirationTimer()
+        expirationDeadline = deadline
+        let delay = max(0.01, min(expirationTimerInterval, deadline.timeIntervalSince(nowProvider())))
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.expirationDeadline == deadline else { return }
+                self.handleExpirationClockChange()
             }
         }
-        timer.tolerance = Self.expirationTimerTolerance(for: interval)
-        RunLoop.main.add(timer, forMode: .common)
-
+        timer.tolerance = Self.expirationTimerTolerance(for: delay)
+        expirationTimer = timer
         let boxedTimer = UncheckedSendableBox(timer)
-        let previous = expirationTimerLock.withLock { box -> UncheckedSendableBox<Timer>? in
-            let old = box
-            box = boxedTimer
-            return old
-        }
-        previous?.value.invalidate()
+        timerCleanup.registerMainActor { boxedTimer.value.invalidate() }
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     private func stopExpirationTimer() {
-        let timer = expirationTimerLock.withLock { box -> UncheckedSendableBox<Timer>? in
-            let current = box
-            box = nil
-            return current
-        }
-        timer?.value.invalidate()
+        expirationDeadline = nil
+        expirationTimer = nil
+        timerCleanup.drain()
     }
 
-    private func handleExpirationTimerFired() {
+    private func observeClockChanges() {
+        let observers = TeardownBag()
+        let events: [(NotificationCenter, Notification.Name)] = [
+            (.default, .NSSystemClockDidChange),
+            (NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification),
+        ]
+        for (center, name) in events {
+            let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.handleExpirationClockChange() }
+            }
+            let boxed = UncheckedSendableBox(token)
+            observers.register { center.removeObserver(boxed.value) }
+        }
+        clockObservers = observers
+    }
+
+    internal func handleExpirationClockChange() {
+        guard !isTerminating, retentionPolicy == .clearAfter24Hours else { return }
+        stopExpirationTimer()
         pruneExpiredHistoryIfNeeded(now: nowProvider())
     }
 
@@ -545,7 +551,7 @@ public final class ClipboardStore {
     private func trimHistoryToLimits(now: Date? = nil) {
         if retentionPolicy == .clearAfter24Hours {
             let cutoff = (now ?? nowProvider()).addingTimeInterval(-Self.retention24HoursInterval)
-            history.removeAll { $0.timestamp < cutoff }
+            history.removeAll { $0.timestamp <= cutoff }
         }
         if history.count > maxHistoryCount {
             history.removeLast(history.count - maxHistoryCount)
@@ -600,7 +606,11 @@ public final class ClipboardStore {
 
     private func loadPersistedHistory(from store: SnipHistoryDiskStore) {
         let startGeneration = clearGeneration
-        store.loadAll(maxCount: maxHistoryCount, maxTotalMemoryBytes: maxHistoryMemoryBytes) { [weak self] loaded in
+        let cutoff = retentionPolicy == .clearAfter24Hours
+            ? nowProvider().addingTimeInterval(-Self.retention24HoursInterval) : nil
+        store.loadAll(
+            maxCount: maxHistoryCount, maxTotalMemoryBytes: maxHistoryMemoryBytes, expiredThrough: cutoff
+        ) { [weak self] loaded in
             Task { @MainActor [weak self] in
                 store.finishStartup()
                 self?.applyLoadedHistory(loaded, expectedGeneration: startGeneration)

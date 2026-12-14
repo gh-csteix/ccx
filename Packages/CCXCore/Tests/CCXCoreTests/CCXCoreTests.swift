@@ -1735,7 +1735,7 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
     }
 
-    func testClearAfter24HoursPeriodicTimerAutomaticallyPrunesWithoutManualTriggerAndCleansUp() async throws {
+    func testClearAfter24HoursOneShotTimerAutomaticallyPrunesWithoutManualTriggerAndCleansUp() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ccx-24h-timer-\(UUID().uuidString)", isDirectory: true)
         let suiteName = "com.lizhichaox.ccx.tests.timer24h.\(UUID().uuidString)"
@@ -1745,10 +1745,10 @@ final class ClipboardStoreTests: XCTestCase {
             defaults.removePersistentDomain(forName: suiteName)
         }
 
-        // 1. Default interval (3600s) and tolerance (600s), paused while history is empty,
+        // 1. Default one-shot deadline and tolerance, paused while history is empty,
         //    armed on record, and invalid interval fallback.
         let defaultStore = ClipboardStore(pasteboard: InMemoryClipboardPasteboard(), userDefaults: defaults)
-        XCTAssertEqual(defaultStore.expirationTimerInterval, 3_600)
+        XCTAssertEqual(defaultStore.expirationTimerInterval, ClipboardStore.retention24HoursInterval)
         XCTAssertNil(defaultStore.expirationTimerForTesting)
         defaultStore.retentionPolicy = .clearAfter24Hours
         XCTAssertNil(defaultStore.expirationTimerForTesting, "24h timer must stay paused while history is empty")
@@ -1757,8 +1757,9 @@ final class ClipboardStoreTests: XCTestCase {
         _ = defaultStore.recordSnip(image: sampleImg, scale: 1, screenRect: .zero)
         let defaultTimer = try XCTUnwrap(defaultStore.expirationTimerForTesting)
         XCTAssertTrue(defaultTimer.isValid)
-        XCTAssertEqual(defaultTimer.timeInterval, 3_600)
-        XCTAssertEqual(defaultTimer.tolerance, 600)
+        XCTAssertEqual(defaultTimer.timeInterval, 0)
+        XCTAssertEqual(defaultTimer.fireDate.timeIntervalSinceNow, ClipboardStore.retention24HoursInterval, accuracy: 2)
+        XCTAssertEqual(defaultTimer.tolerance, ClipboardStore.defaultExpirationTimerTolerance)
 
         // Clearing history pauses the timer cleanly; recording a snip re-arms it.
         defaultStore.clearHistory()
@@ -1798,7 +1799,7 @@ final class ClipboardStoreTests: XCTestCase {
         }
         XCTAssertFalse(deinitTimer?.isValid ?? true, "ClipboardStore deinit must invalidate the 24h expiration timer")
 
-        // 3. Deterministic periodic timer prunes expired entries automatically without manual trigger,
+        // 3. Deterministic one-shot timer prunes expired entries automatically without manual trigger,
         //    invokes onExpiredEntriesPruned, and pauses once history becomes empty.
         let baseDate = Date(timeIntervalSince1970: 1_800_000_000)
         let clockLock = OSAllocatedUnfairLock(initialState: baseDate)
@@ -1839,7 +1840,7 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("\(oldEntry.id.uuidString).png").path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("\(freshEntry.id.uuidString).png").path))
 
-        // Advance clock past 24h for freshEntry too; periodic timer clears remaining history,
+        // Advance clock past 24h for freshEntry too; next timer clears remaining history,
         // disk cache, and automatically pauses itself once history becomes empty.
         clockLock.withLock { $0 = baseDate.addingTimeInterval(36 * 3_600 + 60) }
         try await waitUntil(timeoutSeconds: 2) { store.history.isEmpty }
