@@ -18,6 +18,14 @@ final class SnipHistoryDiskStore: Sendable {
         init(_ read: @escaping @Sendable () -> Data?) { self.read = read }
     }
 
+    /// Saves can queue after the disk read but before the main actor has merged its result.
+    /// Keep that prefix on the serial writer until the main actor takes ownership of it.
+    private struct Startup {
+        let records: [SnipHistoryManifestRecord]
+        let capacity: Int
+    }
+
+    private let startup = OSAllocatedUnfairLock<Startup?>(initialState: nil)
     private let pendingImages = OSAllocatedUnfairLock(initialState: [UUID: PendingImage]())
 
     private func retainPendingImages(in manifest: [SnipHistoryManifestRecord]) {
@@ -39,6 +47,34 @@ final class SnipHistoryDiskStore: Sendable {
             .appendingPathComponent("RecentSnips", isDirectory: true)
     }
 
+    func finishStartup() {
+        ioQueue.async { [startup] in startup.withLock { $0 = nil } }
+    }
+
+    @discardableResult
+    private func publish(_ requested: [SnipHistoryManifestRecord]) -> Bool {
+        let records: [SnipHistoryManifestRecord]
+        if let initial = startup.withLock({ $0 }) {
+            let ids = Set(requested.map(\.id))
+            let remaining = initial.records.filter { !ids.contains($0.id) }
+            records = Array((requested + remaining).prefix(initial.capacity))
+        } else {
+            records = requested
+        }
+        if records.isEmpty {
+            Self.removeAllChildren(in: directoryURL)
+            return true
+        }
+        let indexURL = directoryURL.appendingPathComponent("index.json")
+        guard let data = try? JSONEncoder().encode(records), data.count <= Self.maxIndexFileBytes,
+              Self.writePrivateFileAtomically(data, to: indexURL) else { return false }
+        // Only evict originals after the replacement index has committed.
+        Self.pruneUnreferencedFiles(
+            in: directoryURL, keepingPNGNames: Set(records.map { "\($0.id.uuidString).png" })
+        )
+        return true
+    }
+
     func save(
         entry: SnipHistoryEntry,
         manifest: [SnipHistoryManifestRecord],
@@ -57,7 +93,7 @@ final class SnipHistoryDiskStore: Sendable {
         }
         retainPendingImages(in: manifest)
         pendingImages.withLock { $0[id] = input }
-        ioQueue.async { [directoryURL, pendingImages, weak input] in
+        ioQueue.async { [self, weak input] in
             autoreleasepool {
                 guard let input, pendingImages.withLock({ images in
                     guard images[id] === input else { return false }
@@ -75,41 +111,26 @@ final class SnipHistoryDiskStore: Sendable {
                     }
                 }
 
-                let indexURL = directoryURL.appendingPathComponent("index.json")
-                if let indexData = try? JSONEncoder().encode(manifest) {
-                    _ = Self.writePrivateFileAtomically(indexData, to: indexURL)
-                }
-
-                Self.pruneUnreferencedFiles(in: directoryURL, keepingPNGNames: Set(manifest.map { "\($0.id.uuidString).png" }))
-
-                if hasPersistedPNG {
-                    onPersistedToDisk?(id, pngURL)
-                }
+                guard hasPersistedPNG, publish(manifest) else { return }
+                onPersistedToDisk?(id, pngURL)
             }
         }
     }
 
     func saveManifestOnly(_ manifest: [SnipHistoryManifestRecord]) {
         retainPendingImages(in: manifest)
-        ioQueue.async { [directoryURL] in
+        ioQueue.async { [self] in
             autoreleasepool {
                 guard Self.verifyExistingSecureDirectory(at: directoryURL) else { return }
-                if manifest.isEmpty {
-                    Self.removeAllChildren(in: directoryURL)
-                    return
-                }
-                let indexURL = directoryURL.appendingPathComponent("index.json")
-                if let indexData = try? JSONEncoder().encode(manifest) {
-                    _ = Self.writePrivateFileAtomically(indexData, to: indexURL)
-                }
-                Self.pruneUnreferencedFiles(in: directoryURL, keepingPNGNames: Set(manifest.map { "\($0.id.uuidString).png" }))
+                publish(manifest)
             }
         }
     }
 
     func clearAll() {
         pendingImages.withLock { $0.removeAll() }
-        ioQueue.async { [directoryURL] in
+        ioQueue.async { [directoryURL, startup] in
+            startup.withLock { $0 = nil }
             guard Self.verifyExistingSecureDirectory(at: directoryURL) else { return }
             Self.removeAllChildren(in: directoryURL)
         }
@@ -120,7 +141,7 @@ final class SnipHistoryDiskStore: Sendable {
         maxTotalMemoryBytes: Int = ClipboardStore.defaultMaxHistoryMemoryBytes,
         completion: @escaping @Sendable ([SnipHistoryEntry]) -> Void
     ) {
-        ioQueue.async { [directoryURL] in
+        ioQueue.async { [self] in
             guard maxCount > 0,
                   Self.verifyExistingSecureDirectory(at: directoryURL)
             else {
@@ -252,20 +273,11 @@ final class SnipHistoryDiskStore: Sendable {
                 }
             }
 
-            if needsCleanup {
-                if validRecords.isEmpty {
-                    Self.removeAllChildren(in: directoryURL)
-                } else {
-                    if let indexData = try? JSONEncoder().encode(validRecords) {
-                        _ = Self.writePrivateFileAtomically(indexData, to: indexURL)
-                    }
-                    Self.pruneUnreferencedFiles(
-                        in: directoryURL,
-                        keepingPNGNames: Set(validRecords.map { "\($0.id.uuidString).png" })
-                    )
-                }
+            if needsCleanup { publish(validRecords) }
+            if !validRecords.isEmpty {
+                let initial = Startup(records: validRecords, capacity: maxCount)
+                startup.withLock { $0 = initial }
             }
-
             completion(entries)
         }
     }

@@ -580,6 +580,7 @@ public final class ClipboardStore {
         let startGeneration = clearGeneration
         store.loadAll(maxCount: maxHistoryCount, maxTotalMemoryBytes: maxHistoryMemoryBytes) { [weak self] loaded in
             Task { @MainActor [weak self] in
+                store.finishStartup()
                 self?.applyLoadedHistory(loaded, expectedGeneration: startGeneration)
             }
         }
@@ -597,7 +598,7 @@ public final class ClipboardStore {
         history.append(contentsOf: appended)
         trimHistoryToLimits()
         syncExpirationTimer()
-        if history.count < beforeCount, retentionPolicy == .clearAfter24Hours {
+        if history.count < beforeCount {
             diskStore?.saveManifestOnly(currentManifest())
         }
         onHistoryChanged?()
