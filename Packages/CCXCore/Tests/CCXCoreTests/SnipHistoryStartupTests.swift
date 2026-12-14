@@ -348,7 +348,8 @@ extension SnipHistoryStartupTests {
         let old = Date().addingTimeInterval(-90_000)
         initial.nowProvider = { old }
         initial.retentionPolicy = .clearAfter24Hours
-        let entry = try XCTUnwrap(initial.recordSnip(image: image(width: 2_048, height: 1_024), scale: 1, screenRect: .zero))
+        let original = try image(width: 2_048, height: 1_024)
+        let entry = try XCTUnwrap(initial.recordSnip(image: original, scale: 1, screenRect: .zero))
         initial.handleApplicationWillTerminate()
         let preview = directory.appendingPathComponent(SnipHistoryPreviews.name(for: entry.id))
         XCTAssertTrue(FileManager.default.fileExists(atPath: preview.path))

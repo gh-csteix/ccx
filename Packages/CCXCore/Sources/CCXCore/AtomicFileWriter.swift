@@ -76,8 +76,8 @@ public enum AtomicFileWriter {
         }
         defer { _ = Darwin.close(parentFD) }
         let flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
-        let fd = Darwin.openat(parentFD, tempName, flags, 0o600)
-        guard fd >= 0 else {
+        let descriptor = Darwin.openat(parentFD, tempName, flags, 0o600)
+        guard descriptor >= 0 else {
             throw mapPOSIXWriteError(errno)
         }
 
@@ -88,8 +88,8 @@ public enum AtomicFileWriter {
             }
         }
 
-        let writeResult = writeAllBytes(data, to: fd)
-        let closeResult = Darwin.close(fd)
+        let writeResult = writeAllBytes(data, to: descriptor)
+        let closeResult = Darwin.close(descriptor)
         let closeErrno = errno
         guard writeResult.succeeded else {
             throw mapPOSIXWriteError(writeResult.errorCode)
@@ -311,7 +311,9 @@ public enum AtomicFileWriter {
 
         if destinationExists {
             do {
-                _ = try fm.replaceItemAt(normalizedDestURL, withItemAt: normalizedSourceURL, options: .usingNewMetadataOnly)
+                _ = try fm.replaceItemAt(
+                    normalizedDestURL, withItemAt: normalizedSourceURL, options: .usingNewMetadataOnly
+                )
                 return
             } catch {
                 // Cross-volume replace falls back to staging a sibling temp file in the

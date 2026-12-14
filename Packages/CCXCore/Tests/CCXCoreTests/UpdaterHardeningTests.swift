@@ -160,8 +160,17 @@ final class UpdaterHardeningTests: XCTestCase {
         )
     }
 
+    private struct PipelineCounts: Sendable {
+        let extractCount = LockedTestValue(0)
+        let verifyCount = LockedTestValue(0)
+        let installCount = LockedTestValue(0)
+        let terminateCount = LockedTestValue(0)
+    }
+
     @MainActor
-    func testOptedInBackgroundCheckOnlySurfacesAvailableUntilExplicitInstallOrOptIn() async throws {
+    private func makeOptInManager(
+        defaults: UserDefaults, transport: UpdaterHardeningMockTransport, counts: PipelineCounts
+    ) throws -> AppUpdateManager {
         let dir = try makeTempDirectory()
         let fakeInstalledApp = dir.appendingPathComponent("CCX.app", isDirectory: true)
         try FileManager.default.createDirectory(at: fakeInstalledApp, withIntermediateDirectories: true)
@@ -170,7 +179,6 @@ final class UpdaterHardeningTests: XCTestCase {
         let zipSHA256 = SHA256.hash(data: zipBytes).map { String(format: "%02x", $0) }.joined()
         let checksumsData = Data("\(zipSHA256)  CCX-0.14.0-macOS-universal.zip\n".utf8)
 
-        let transport = UpdaterHardeningMockTransport()
         transport.stubFetch(url: AppUpdateURLPolicy.latestReleaseAPIURL, outcome: .data(try makeReleaseJSON()))
         transport.stubFetch(
             url: URL(string: "https://github.com/lizhichaox/ccx/releases/download/v0.14.0/SHA256SUMS.txt")!,
@@ -181,13 +189,7 @@ final class UpdaterHardeningTests: XCTestCase {
             outcome: .data(zipBytes)
         )
 
-        let extractCount = LockedTestValue(0)
-        let verifyCount = LockedTestValue(0)
-        let installCount = LockedTestValue(0)
-        let terminateCount = LockedTestValue(0)
-        let defaults = makeTestUserDefaults()
-
-        let manager = AppUpdateManager(
+        return AppUpdateManager(
             userDefaults: defaults,
             currentVersion: AppSemanticVersion(major: 0, minor: 13, patch: 0),
             currentBundleID: "com.lizhichaox.ccx",
@@ -197,21 +199,28 @@ final class UpdaterHardeningTests: XCTestCase {
             transport: transport,
             idleInstallDebounceInterval: 0.02,
             extractHandler: { _, destinationDir in
-                extractCount.value += 1
+                counts.extractCount.value += 1
                 let extracted = destinationDir.appendingPathComponent("CCX.app", isDirectory: true)
                 try FileManager.default.createDirectory(at: extracted, withIntermediateDirectories: true)
                 return extracted
             },
-            verifyHandler: { _, _, _, _ in verifyCount.value += 1 },
+            verifyHandler: { _, _, _, _ in counts.verifyCount.value += 1 },
             installHandler: { _, _, cleanupDir, _ in
-                installCount.value += 1
+                counts.installCount.value += 1
                 AppUpdateInstaller.removeOwnedStagingDirectoryIfPresent(at: cleanupDir)
             },
             canTerminateNow: { true },
             canInstallSilentlyNow: { true },
-            terminateHandler: { terminateCount.value += 1 }
+            terminateHandler: { counts.terminateCount.value += 1 }
         )
+    }
 
+    @MainActor
+    func testOptedInBackgroundCheckOnlySurfacesAvailableUntilExplicitInstallOrOptIn() async throws {
+        let defaults = makeTestUserDefaults()
+        let transport = UpdaterHardeningMockTransport()
+        let counts = PipelineCounts()
+        let manager = try makeOptInManager(defaults: defaults, transport: transport, counts: counts)
         XCTAssertEqual(manager.updateMode, .offline)
         manager.checkForUpdatesInBackgroundIfDue()
         manager.checkForUpdates(userInitiated: true)
@@ -231,14 +240,14 @@ final class UpdaterHardeningTests: XCTestCase {
         XCTAssertEqual(release.version, AppSemanticVersion(major: 0, minor: 14, patch: 0))
         XCTAssertEqual(transport.fetchCount, 1)
         XCTAssertEqual(transport.downloadCount, 0)
-        XCTAssertEqual(extractCount.value, 0)
-        XCTAssertEqual(verifyCount.value, 0)
-        XCTAssertEqual(terminateCount.value, 0)
+        XCTAssertEqual(counts.extractCount.value, 0)
+        XCTAssertEqual(counts.verifyCount.value, 0)
+        XCTAssertEqual(counts.terminateCount.value, 0)
 
         manager.notifyActivityStateChanged()
         try await Task.sleep(for: .milliseconds(60))
         await manager.waitForIdleInstallTask()
-        XCTAssertEqual(terminateCount.value, 0)
+        XCTAssertEqual(counts.terminateCount.value, 0)
         XCTAssertFalse(manager.applyPreparedUpdateOnQuitIfReady())
 
         // Opting into automaticallyInstallsUpdates persists and immediately pre-downloads from .available.
@@ -246,14 +255,14 @@ final class UpdaterHardeningTests: XCTestCase {
         XCTAssertEqual(defaults.string(forKey: AppUpdateManager.updateModeKey), AppUpdateMode.autoInstall.rawValue)
         await manager.waitForActiveTask()
         XCTAssertEqual(transport.downloadCount, 1)
-        XCTAssertEqual(extractCount.value, 1)
-        XCTAssertEqual(verifyCount.value, 1)
+        XCTAssertEqual(counts.extractCount.value, 1)
+        XCTAssertEqual(counts.verifyCount.value, 1)
 
         // Wait for idle auto-install to request termination.
         await manager.waitForIdleInstallTask()
-        XCTAssertEqual(terminateCount.value, 1)
+        XCTAssertEqual(counts.terminateCount.value, 1)
         XCTAssertTrue(manager.applyPreparedUpdateOnQuitIfReady())
-        XCTAssertEqual(installCount.value, 1)
+        XCTAssertEqual(counts.installCount.value, 1)
 
         // Reloading from UserDefaults preserves opted-in automaticallyInstallsUpdates = true.
         let reloaded = AppUpdateManager(

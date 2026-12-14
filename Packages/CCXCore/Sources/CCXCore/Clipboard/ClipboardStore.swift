@@ -528,7 +528,7 @@ public final class ClipboardStore {
         let observers = TeardownBag()
         let events: [(NotificationCenter, Notification.Name)] = [
             (.default, .NSSystemClockDidChange),
-            (NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification),
+            (NSWorkspace.shared.notificationCenter, NSWorkspace.didWakeNotification)
         ]
         for (center, name) in events {
             let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
