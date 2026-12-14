@@ -198,11 +198,7 @@ extension PinPanel {
         let nsText = textView.string as NSString
         guard range.location + range.length <= nsText.length else { return }
         let selected = nsText.substring(with: range)
-        if let onCopyText {
-            guard onCopyText(selected) else { return }
-        } else {
-            textView.copy(nil)
-        }
+        guard onCopyText?(selected) == true else { return }
         flashHUD(CCXL10n.text("Copied Selection", zh: "已拷贝选中文本"))
     }
 

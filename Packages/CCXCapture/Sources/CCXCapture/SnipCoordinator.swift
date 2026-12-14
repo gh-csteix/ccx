@@ -20,6 +20,8 @@ public final class SnipCoordinator {
 
     /// Last magnifier color format chosen by the user (restored across snip sessions).
     public private(set) var lastColorFormat: ColorFormat = .hex
+    /// Copies plain text through the host's clipboard policy.
+    public var onCopyText: ((String) -> Bool)?
     /// Invoked whenever Scroll Capture starts (`true`) or ends/cancels (`false`).
     public var onScrollCaptureStateChanged: ((Bool) -> Void)?
     /// Invoked whenever the user cycles the Delayed Snip countdown preset from the Snip toolbar.
@@ -223,6 +225,7 @@ public final class SnipCoordinator {
             }
         )
         overlay = controller
+        controller.onCopyText = onCopyText
         controller.show(presentPanels: presentOverlayPanelsForTesting)
     }
 

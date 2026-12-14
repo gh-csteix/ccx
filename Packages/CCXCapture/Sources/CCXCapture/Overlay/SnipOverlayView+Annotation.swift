@@ -601,7 +601,7 @@ extension SnipOverlayView {
         let style = existing?.style ?? currentStyle
         currentStyle = style
 
-        let field = NSTextField(frame: .zero)
+        let field = LocalTextEditing.makeField(onCopy: onCopyText)
         field.appearance = NSAppearance(named: .darkAqua)
         field.isBordered = false
         field.isBezeled = false

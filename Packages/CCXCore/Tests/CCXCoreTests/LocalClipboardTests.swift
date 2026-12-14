@@ -40,6 +40,37 @@ final class LocalClipboardTests: XCTestCase {
         }
     }
 
+    func testEditorCopyAndCutUseOnlyHostWriterAndFailedCutPreservesText() throws {
+        _ = NSApplication.shared
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 50),
+                            styleMask: [.borderless], backing: .buffered, defer: false)
+        var copied: [String] = []
+        var succeeds = false
+        let field = LocalTextEditing.makeField { text in
+            copied.append(text)
+            return succeeds
+        }
+        field.frame = try XCTUnwrap(panel.contentView).bounds
+        field.stringValue = "copy💡now"
+        panel.contentView?.addSubview(field)
+        XCTAssertTrue(panel.makeFirstResponder(field))
+        let editor = try XCTUnwrap(field.currentEditor() as? LocalFieldEditor)
+        XCTAssertTrue(editor.isFieldEditor)
+        XCTAssertEqual(editor.writingToolsBehavior, .none)
+        XCTAssertFalse(editor.isAutomaticTextCompletionEnabled)
+        XCTAssertFalse(editor.isContinuousSpellCheckingEnabled)
+        editor.setSelectedRange(NSRange(location: 4, length: 2))
+        editor.copy(nil)
+        editor.cut(nil)
+        XCTAssertEqual(editor.string, "copy💡now")
+        succeeds = true
+        editor.cut(nil)
+        XCTAssertEqual(editor.string, "copynow")
+        XCTAssertEqual(copied, ["💡", "💡", "💡"])
+        panel.makeFirstResponder(nil)
+        XCTAssertEqual(field.stringValue, "copynow")
+    }
+
     func testPrivateByDefaultAndOwnedCopiesRemainPinnable() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }

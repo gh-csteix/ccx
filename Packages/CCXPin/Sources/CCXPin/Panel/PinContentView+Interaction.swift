@@ -209,6 +209,7 @@ extension PinContentView {
         scrollView.scrollerStyle = .overlay
 
         let textView = PinSelectableTextView(frame: CGRect(origin: .zero, size: bounds.size))
+        LocalTextEditing.configure(textView)
         textView.hostPanel = panel
         textView.isEditable = false
         textView.isSelectable = true

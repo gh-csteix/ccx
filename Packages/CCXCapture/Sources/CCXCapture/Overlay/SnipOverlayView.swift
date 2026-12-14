@@ -48,6 +48,7 @@ final class SnipOverlayView: NSView, NSTextFieldDelegate {
     var onBeginInteraction: (() -> Void)?
     /// Returns whether hovering into this view should transfer key focus (false when a sibling has a selection).
     var shouldBecomeKeyOnHover: (() -> Bool)?
+    var onCopyText: ((String) -> Bool)?
     /// Called once when the user finishes the session from this view.
     var onFinish: ((OverlayAction) -> Void)?
     /// Called whenever the locked `.selected` rectangle changes or clears (never fires while hovering).
@@ -385,6 +386,7 @@ final class SnipOverlayView: NSView, NSTextFieldDelegate {
         toolbarAnchorPoint = nil
         selectionBeforeMachineDrag = nil
         onSelectionChanged = nil
+        onCopyText = nil
         onDelayedSnipDurationChanged = nil
         onColorFormatChanged = nil
         adaptiveCornerRadii = .zero

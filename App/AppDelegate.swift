@@ -307,6 +307,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recordingCoordinator.onRequestSavePanel = { [weak self] result, onComplete in
             self?.fileSaveCoordinator.presentSavePanel(for: result, onComplete: onComplete)
         }
+        snipCoordinator.onCopyText = { [weak self] text in
+            guard let self else { return false }
+            if self.clipboardStore.copyText(text) { return true }
+            self.showCopyIssue(.failed)
+            return false
+        }
         snipCoordinator.onScrollCaptureStateChanged = { [weak self] active in
             self?.activityArbiter.setCondition(.scrollCapture, active: active)
         }

@@ -22,6 +22,10 @@ final class PinTextScrollView: NSScrollView {
 final class PinSelectableTextView: NSTextView {
     weak var hostPanel: PinPanel?
 
+    override func copy(_ sender: Any?) {
+        hostPanel?.copySelectedRange(from: self)
+    }
+
     override func magnify(with event: NSEvent) {
         hostPanel?.handleMagnify(with: event)
     }

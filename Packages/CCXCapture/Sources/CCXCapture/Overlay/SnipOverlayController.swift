@@ -60,6 +60,7 @@ final class SnipOverlayController {
     private let notificationCenter: NotificationCenter
     private let onStyleUpdated: ((AnnotationStyle) -> Void)?
     private let onColorFormatChanged: ((ColorFormat) -> Void)?
+    var onCopyText: ((String) -> Bool)?
     private let onDelayedSnipDurationChanged: ((DelayedSnipDuration) -> Void)?
     let onSelectionCommitted: ((CGDirectDisplayID, CGRect) -> Void)?
     private let onRequestScrollCapture: ((ScrollCaptureRequest) -> Void)?
@@ -193,6 +194,7 @@ final class SnipOverlayController {
                 initialColorFormat: initialColorFormat,
                 previousSelectionRect: previousSelections[snapshot.displayID]
             )
+            view.onCopyText = onCopyText
             wireViewCallbacks(view)
             panel.contentView = view
             panel.initialFirstResponder = view

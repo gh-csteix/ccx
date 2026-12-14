@@ -88,7 +88,7 @@ extension PinAnnotationController: NSTextFieldDelegate {
             : 1
         let luminance = 0.299 * style.color.r + 0.587 * style.color.g + 0.114 * style.color.b
         let isDarkInk = luminance < 0.2
-        let field = NSTextField(frame: .zero)
+        let field = LocalTextEditing.makeField(onCopy: panel.onCopyText)
         field.appearance = NSAppearance(named: isDarkInk ? .aqua : .darkAqua)
         field.isBordered = false
         field.isBezeled = false
