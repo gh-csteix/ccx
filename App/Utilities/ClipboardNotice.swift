@@ -10,9 +10,7 @@ extension ClipboardStore.CopyResult {
         case .unavailable: key = "Original screenshot unavailable"
         case .copied: key = "Copied to Clipboard"
         }
-        guard let url = Bundle.main.url(forResource: CCXL10n.currentLanguage.rawValue, withExtension: "lproj"),
-              let bundle = Bundle(url: url) else { return key }
-        return bundle.localizedString(forKey: key, value: key, table: "Clipboard")
+        return CCXL10n.resource(key, table: "Clipboard")
     }
 }
 

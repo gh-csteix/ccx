@@ -1352,7 +1352,14 @@ final class ClipboardStoreTests: XCTestCase {
         let img = makeTestImage(width: 8, height: 8) { _, _ in (120, 180, 240, 255) }
         let fileURL = URL(fileURLWithPath: "/tmp/sample.mp4")
 
-        XCTAssertFalse(store.concealFromClipboardManagers)
+        XCTAssertTrue(store.concealFromClipboardManagers)
+        store.copyText("private-by-default")
+        XCTAssertEqual(pb.data(forType: ClipboardStore.transientPasteboardType), Data())
+        XCTAssertEqual(pb.data(forType: ClipboardStore.concealedPasteboardType), Data())
+
+        store.concealFromClipboardManagers = false
+        let optedOut = ClipboardStore(pasteboard: InMemoryClipboardPasteboard(), userDefaults: defaults)
+        XCTAssertFalse(optedOut.concealFromClipboardManagers)
         store.copyText("visible-text")
         XCTAssertNil(pb.data(forType: ClipboardStore.transientPasteboardType))
         XCTAssertNil(pb.data(forType: ClipboardStore.concealedPasteboardType))

@@ -135,7 +135,7 @@ public final class ClipboardStore {
         self.pasteboard = pasteboard
         self.userDefaults = userDefaults
         self.retentionPolicy = Self.loadRetentionPolicy(from: userDefaults)
-        self.concealFromClipboardManagers = userDefaults?.bool(forKey: Self.concealDefaultsKey) ?? false
+        self.concealFromClipboardManagers = (userDefaults?.object(forKey: Self.concealDefaultsKey) as? Bool) ?? true
 
         let timerLock = self.expirationTimerLock
         teardownBag.registerMainActor {

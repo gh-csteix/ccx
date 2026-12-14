@@ -57,7 +57,8 @@ internal final class SystemClipboardPasteboard: ClipboardPasteboard {
 
     func clearContents() {
         releaseActiveProvider()
-        pasteboard.clearContents()
+        // A normal clear would also reset the Universal Clipboard restriction.
+        pasteboard.prepareForNewContents(with: .currentHostOnly)
     }
 
     @discardableResult
@@ -115,6 +116,15 @@ internal final class SystemClipboardPasteboard: ClipboardPasteboard {
         guard let items = Self.makeFileURLPasteboardItems(urls, concealed: true) else { return false }
         clearContents()
         return pasteboard.writeObjects(items)
+    }
+
+    /// Reading a representation may start a provider, fetch a file, or request a
+    /// Universal Clipboard transfer. A passive menu refresh only needs the types.
+    func advertisedBadge() -> ClipboardPinBadge {
+        if hasImageData() { return .image }
+        if pasteboard.availableType(from: [.fileURL]) != nil { return .file }
+        if pasteboard.availableType(from: [.string]) != nil { return .text }
+        return .empty
     }
 
     func hasImageData() -> Bool {
@@ -624,8 +634,9 @@ extension ClipboardStore {
         if let cached = cachedCopiedImageIdentity, cached.changeCount == changeCount {
             return cached.identity
         }
+        guard ownsCurrentPasteboardContent || !(pasteboard is SystemClipboardPasteboard) else { return nil }
         switch peekPinBadge() {
-        case .image, .empty:
+        case .image, .file, .empty:
             return nil
         case let .color(sample):
             return .color(sample)
@@ -678,7 +689,9 @@ extension ClipboardStore {
             return .empty
         }
         let badge: ClipboardPinBadge
-        if pasteboard.hasImageData() || !pasteboard.readImageFileURLs().isEmpty {
+        if let system = pasteboard as? SystemClipboardPasteboard, !ownsCurrentPasteboardContent {
+            badge = system.advertisedBadge()
+        } else if pasteboard.hasImageData() || !pasteboard.readImageFileURLs().isEmpty {
             badge = .image
         } else {
             badge = pasteboard.peekTextBadge()

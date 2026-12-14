@@ -78,6 +78,13 @@ public enum CCXL10n {
         )
     )
 
+    /// Read from the app's localized resources while honoring the in-app language override.
+    public static func resource(_ key: String, table: String) -> String {
+        guard let url = Bundle.main.url(forResource: currentLanguage.rawValue, withExtension: "lproj"),
+              let bundle = Bundle(url: url) else { return key }
+        return bundle.localizedString(forKey: key, value: key, table: table)
+    }
+
     /// Reads the persisted language preference from `userDefaults`, falling back to `.system`
     /// when unset or containing an unrecognized value.
     public static func loadPreferredLanguage(

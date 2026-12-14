@@ -14,6 +14,7 @@ public enum ClipboardPinBadge: Equatable, Sendable {
     case image
     case color(CCXColorSample)
     case text
+    case file
     case empty
 
     public var displayText: String {
@@ -21,6 +22,7 @@ public enum ClipboardPinBadge: Equatable, Sendable {
         case .image: CCXL10n.text("Image", zh: "图片")
         case let .color(sample): sample.hexString
         case .text: CCXL10n.text("Text", zh: "文本")
+        case .file: CCXL10n.resource("File", table: "Clipboard")
         case .empty: CCXL10n.text("Empty", zh: "空")
         }
     }
