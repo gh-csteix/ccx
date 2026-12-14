@@ -46,6 +46,35 @@ public enum SnipHistoryRetention: String, CaseIterable, Codable, Sendable {
     }
 }
 
+/// Codable metadata record persisted alongside each cached PNG in `RecentSnips`.
+struct SnipHistoryManifestRecord: Codable, Sendable {
+    let id: UUID
+    let timestamp: Date
+    let scale: CGFloat
+    let screenRect: CGRect
+    let pixelWidth: Int?
+    let pixelHeight: Int?
+    let fingerprint: ImageFingerprint?
+
+    init(
+        id: UUID,
+        timestamp: Date,
+        scale: CGFloat,
+        screenRect: CGRect,
+        pixelWidth: Int? = nil,
+        pixelHeight: Int? = nil,
+        fingerprint: ImageFingerprint? = nil
+    ) {
+        self.id = id
+        self.timestamp = timestamp
+        self.scale = scale
+        self.screenRect = screenRect
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.fingerprint = fingerprint
+    }
+}
+
 /// One captured snip kept in the recent history (disk-backed lazily, or strictly in-memory under `.clearOnQuit`).
 public struct SnipHistoryEntry: Identifiable, Sendable {
     public let id: UUID

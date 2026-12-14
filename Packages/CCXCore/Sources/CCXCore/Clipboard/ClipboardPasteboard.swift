@@ -3,58 +3,11 @@ import Darwin
 import Foundation
 import UniformTypeIdentifiers
 
-final class LazyTIFFDataProvider: NSObject, NSPasteboardItemDataProvider, @unchecked Sendable {
-    private let lock = NSLock()
-    private var provider: (@Sendable () -> Data?)?
-    private var isInvalidated = false
-
-    init(_ provider: @escaping @Sendable () -> Data?) {
-        self.provider = provider
-    }
-
-    func invalidate() {
-        lock.lock()
-        isInvalidated = true
-        provider = nil
-        lock.unlock()
-    }
-
-    var invalidated: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return isInvalidated
-    }
-
-    func pasteboard(
-        _ pasteboard: NSPasteboard?,
-        item: NSPasteboardItem,
-        provideDataForType type: NSPasteboard.PasteboardType
-    ) {
-        guard type == .tiff else { return }
-        lock.lock()
-        let fn = isInvalidated ? nil : provider
-        lock.unlock()
-
-        guard let data = fn?() else { return }
-
-        lock.lock()
-        let stillValid = !isInvalidated
-        lock.unlock()
-        guard stillValid else { return }
-        // AppKit's pasteboard server retains the data once set; avoid keeping a duplicate
-        // multi-MB TIFF buffer cached indefinitely in CCX's process memory.
-        item.setData(data, forType: .tiff)
-    }
-
-    func pasteboardFinishedWithDataProvider(_ pasteboard: NSPasteboard) {
-        invalidate()
-    }
-}
-
 @MainActor
 internal final class SystemClipboardPasteboard: ClipboardPasteboard {
     private let pasteboard: NSPasteboard
-    private var activeDataProvider: LazyTIFFDataProvider?
+    private var activeDataProvider: ImagePasteboardProvider?
+    private var pendingRevision: Int?
 
     init(_ pasteboard: NSPasteboard = .general) {
         self.pasteboard = pasteboard
@@ -63,6 +16,7 @@ internal final class SystemClipboardPasteboard: ClipboardPasteboard {
     var changeCount: Int { pasteboard.changeCount }
 
     private func releaseActiveProvider() {
+        pendingRevision = nil
         activeDataProvider?.invalidate()
         activeDataProvider = nil
     }
@@ -74,7 +28,7 @@ internal final class SystemClipboardPasteboard: ClipboardPasteboard {
     internal static func makeLazyImagePasteboardItem(
         png: Data,
         concealed: Bool,
-        provider: LazyTIFFDataProvider
+        provider: ImagePasteboardProvider
     ) -> NSPasteboardItem? {
         let item = NSPasteboardItem()
         guard item.setData(png, forType: .png),
@@ -123,7 +77,7 @@ internal final class SystemClipboardPasteboard: ClipboardPasteboard {
 
     @discardableResult
     func writeLazyImage(png: Data, concealed: Bool, tiffProvider: @escaping @Sendable () -> Data?) -> Bool {
-        let provider = LazyTIFFDataProvider(tiffProvider)
+        let provider = ImagePasteboardProvider(tiff: tiffProvider)
         guard let item = Self.makeLazyImagePasteboardItem(png: png, concealed: concealed, provider: provider) else { return false }
         clearContents()
         activeDataProvider = provider
@@ -317,6 +271,44 @@ internal final class SystemClipboardPasteboard: ClipboardPasteboard {
             }
             return Self.isImageFileURLWithoutRemoteProbe(resolved) ? resolved : nil
         }
+    }
+}
+
+extension SystemClipboardPasteboard {
+    func writeDeferredImage(
+        _ image: DeferredClipboardImage, concealed: Bool, onFailure: @escaping @MainActor @Sendable () -> Void
+    ) -> Bool {
+        let provider = ImagePasteboardProvider(png: image.png, tiff: image.tiff)
+        let item = NSPasteboardItem()
+        guard item.setDataProvider(provider, forTypes: [.png, .tiff]),
+              !concealed || Self.applyConcealmentMarkers(to: item) else { return false }
+        clearContents()
+        activeDataProvider = provider
+        guard pasteboard.writeObjects([item]) else {
+            releaseActiveProvider()
+            return false
+        }
+        pendingRevision = changeCount
+        image.whenReady { [weak self, weak provider] in
+            guard let self, let provider, self.activeDataProvider === provider else { return }
+            if !self.materializePendingImage() { onFailure() }
+        }
+        return true
+    }
+
+    /// Resolve our own promise once so the pasteboard server retains the PNG after CCX exits.
+    /// Never declare a second item or replace clipboard content copied in the interim.
+    @discardableResult
+    func materializePendingImage() -> Bool {
+        guard let revision = pendingRevision else { return true }
+        pendingRevision = nil
+        guard revision == changeCount, activeDataProvider?.invalidated == false else {
+            releaseActiveProvider()
+            return true
+        }
+        if pasteboard.data(forType: .png) != nil { return true }
+        guard revision == changeCount, activeDataProvider?.invalidated == false else { return true }
+        return pasteboard.data(forType: .tiff) != nil
     }
 }
 
@@ -553,14 +545,17 @@ extension ClipboardStore {
         return items
     }
 
-    /// Writes PNG immediately and registers a lazy LZW-compressed TIFF provider (only
-    /// encoded if a receiving app explicitly requests TIFF).
+    /// Publishes both formats immediately. Large PNGs encode in the background, while
+    /// LZW-compressed TIFF is only encoded when a receiving app requests it.
     @discardableResult
     public func copyImage(_ image: CGImage, scale: CGFloat, historyEntryID: UUID? = nil) -> Bool {
         let fingerprint = historyEntryID
             .flatMap { id in history.first(where: { $0.id == id })?.fingerprint }
             ?? ImageFingerprint(image: image)
         let identity = PinContentIdentity.image(fingerprint, historyEntryID: historyEntryID)
+        if let deferred = deferredImage(for: image, scale: scale) {
+            return writeDeferred(deferred, identity: identity)
+        }
         if let png = Self.encodePNG(image, scale: scale) {
             return writePNG(png, scale: scale, identity: identity)
         }
@@ -572,6 +567,16 @@ extension ClipboardStore {
     internal func writePNG(_ png: Data, scale: CGFloat, identity: PinContentIdentity) -> Bool {
         let success = pasteboard.writeLazyImage(png: png, concealed: concealFromClipboardManagers) {
             Self.convertImageDataToTIFF(png, scale: scale)
+        }
+        return finishWrite(success, image: identity)
+    }
+
+    func writeDeferred(_ image: DeferredClipboardImage, identity: PinContentIdentity) -> Bool {
+        guard let system = pasteboard as? SystemClipboardPasteboard else { return false }
+        let success = system.writeDeferredImage(image, concealed: concealFromClipboardManagers) { [weak self] in
+            guard let self, self.ownsCurrentPasteboardContent else { return }
+            self.clearClipboard()
+            self.onDeferredCopyFailed?()
         }
         return finishWrite(success, image: identity)
     }

@@ -80,6 +80,9 @@ public final class ClipboardStore {
     /// (including on the periodic 24-hour expiration timer) so callers can also prune aged temporary exports.
     public var onExpiredEntriesPruned: (() -> Void)?
 
+    /// A promised image could not be supplied in either supported format.
+    public var onDeferredCopyFailed: (() -> Void)?
+
     /// Clock provider injectable in tests for deterministic 24-hour timer expiration verification.
     internal var nowProvider: @Sendable () -> Date = Date.init
 
@@ -221,16 +224,21 @@ public final class ClipboardStore {
     public func recordAndCopyImageWithResult(
         _ image: CGImage, scale: CGFloat, screenRect: CGRect
     ) -> (entry: SnipHistoryEntry?, copied: Bool) {
-        let png = Self.encode(image, type: .png, scale: scale)
+        let deferred = deferredImage(for: image, scale: scale)
+        let png = deferred == nil ? Self.encodePNG(image, scale: scale) : nil
         let entry = recordSnipInternal(
             image: image,
             scale: scale,
             screenRect: screenRect,
             preEncodedPNG: png,
+            deferredPNG: deferred,
             notifyHistoryChanged: false
         )
         let copied: Bool
-        if let png {
+        if let deferred {
+            let identity = entry?.pinIdentity ?? .image(ImageFingerprint(image: image))
+            copied = writeDeferred(deferred, identity: identity)
+        } else if let png {
             let identity = entry?.pinIdentity ?? .image(ImageFingerprint(image: image))
             copied = writePNG(png, scale: scale, identity: identity)
         } else {
@@ -259,6 +267,7 @@ public final class ClipboardStore {
         scale: CGFloat,
         screenRect: CGRect,
         preEncodedPNG: Data?,
+        deferredPNG: DeferredClipboardImage? = nil,
         notifyHistoryChanged: Bool
     ) -> SnipHistoryEntry? {
         guard maxHistoryCount > 0, retentionPolicy != .disabled else { return nil }
@@ -307,6 +316,7 @@ public final class ClipboardStore {
                 entry: entry,
                 manifest: currentManifest(),
                 preEncodedPNG: preEncodedPNG,
+                deferredPNG: deferredPNG,
                 onPersistedToDisk: onPersistedToDisk
             )
         }
@@ -461,6 +471,9 @@ public final class ClipboardStore {
     /// Flushes or purges history on application termination according to `retentionPolicy`.
     public func handleApplicationWillTerminate() {
         stopExpirationTimer()
+        if retentionPolicy != .clearOnQuit && retentionPolicy != .disabled {
+            (pasteboard as? SystemClipboardPasteboard)?.materializePendingImage()
+        }
         if retentionPolicy == .clearOnQuit || retentionPolicy == .disabled {
             clearHistory()
         }

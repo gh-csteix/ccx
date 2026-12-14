@@ -890,8 +890,8 @@ final class ClipboardStoreTests: XCTestCase {
         }
     }
 
-    func testLazyTIFFDataProviderInvalidationPreventsSettingData() {
-        let provider = LazyTIFFDataProvider {
+    func testImagePasteboardProviderInvalidationPreventsSettingData() {
+        let provider = ImagePasteboardProvider {
             Data([0x49, 0x49, 0x2A, 0x00])
         }
         provider.invalidate()
@@ -1940,7 +1940,7 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertNil(visibleTextItem.data(forType: ClipboardStore.transientPasteboardType))
         XCTAssertNil(visibleTextItem.data(forType: ClipboardStore.concealedPasteboardType))
 
-        let lazyProvider = LazyTIFFDataProvider { tiff }
+        let lazyProvider = ImagePasteboardProvider { tiff }
         let concealedImageItem = try XCTUnwrap(SystemClipboardPasteboard.makeLazyImagePasteboardItem(
             png: png,
             concealed: true,

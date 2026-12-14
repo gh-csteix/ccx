@@ -2,35 +2,7 @@ import CoreGraphics
 import Darwin
 import Foundation
 import ImageIO
-
-/// Codable metadata record persisted alongside each cached PNG in `RecentSnips`.
-struct SnipHistoryManifestRecord: Codable, Sendable {
-    let id: UUID
-    let timestamp: Date
-    let scale: CGFloat
-    let screenRect: CGRect
-    let pixelWidth: Int?
-    let pixelHeight: Int?
-    let fingerprint: ImageFingerprint?
-
-    init(
-        id: UUID,
-        timestamp: Date,
-        scale: CGFloat,
-        screenRect: CGRect,
-        pixelWidth: Int? = nil,
-        pixelHeight: Int? = nil,
-        fingerprint: ImageFingerprint? = nil
-    ) {
-        self.id = id
-        self.timestamp = timestamp
-        self.scale = scale
-        self.screenRect = screenRect
-        self.pixelWidth = pixelWidth
-        self.pixelHeight = pixelHeight
-        self.fingerprint = fingerprint
-    }
-}
+import os
 
 /// Private, user-only disk store backing `ClipboardStore.history` across app restarts.
 final class SnipHistoryDiskStore: Sendable {
@@ -38,6 +10,22 @@ final class SnipHistoryDiskStore: Sendable {
 
     let directoryURL: URL
     private let ioQueue = DispatchQueue(label: "com.lizhichaox.ccx.snip-history-io", qos: .utility)
+
+    /// Keep queued bitmaps only while they belong to the latest history. The serial writer
+    /// owns at most one additional, in-flight image when a burst of copies exceeds the limit.
+    private final class PendingImage: Sendable {
+        let read: @Sendable () -> Data?
+        init(_ read: @escaping @Sendable () -> Data?) { self.read = read }
+    }
+
+    private let pendingImages = OSAllocatedUnfairLock(initialState: [UUID: PendingImage]())
+
+    private func retainPendingImages(in manifest: [SnipHistoryManifestRecord]) {
+        let kept = Set(manifest.map(\.id))
+        pendingImages.withLock { images in
+            images = images.filter { kept.contains($0.key) }
+        }
+    }
 
     init(directoryURL: URL) {
         self.directoryURL = directoryURL
@@ -55,17 +43,33 @@ final class SnipHistoryDiskStore: Sendable {
         entry: SnipHistoryEntry,
         manifest: [SnipHistoryManifestRecord],
         preEncodedPNG: Data? = nil,
+        deferredPNG: DeferredClipboardImage? = nil,
         onPersistedToDisk: (@Sendable (UUID, URL) -> Void)? = nil
     ) {
-        ioQueue.async { [directoryURL] in
+        let id = entry.id
+        let input: PendingImage
+        if let preEncodedPNG {
+            input = PendingImage { preEncodedPNG }
+        } else if let deferredPNG {
+            input = PendingImage(deferredPNG.png)
+        } else {
+            input = PendingImage { entry.image.flatMap { ClipboardStore.encodePNG($0, scale: entry.scale) } }
+        }
+        retainPendingImages(in: manifest)
+        pendingImages.withLock { $0[id] = input }
+        ioQueue.async { [directoryURL, pendingImages, weak input] in
             autoreleasepool {
-                guard Self.ensureSecureDirectory(at: directoryURL) else { return }
+                guard let input, pendingImages.withLock({ images in
+                    guard images[id] === input else { return false }
+                    images[id] = nil
+                    return true
+                }), Self.ensureSecureDirectory(at: directoryURL) else { return }
 
-                let pngName = "\(entry.id.uuidString).png"
+                let pngName = "\(id.uuidString).png"
                 let pngURL = directoryURL.appendingPathComponent(pngName)
                 var hasPersistedPNG = Self.isExistingRegularUserFile(at: pngURL)
                 if !hasPersistedPNG {
-                    if let pngData = preEncodedPNG ?? entry.image.flatMap({ ClipboardStore.encodePNG($0, scale: entry.scale) }),
+                    if let pngData = input.read(),
                        pngData.count <= ClipboardStore.maxDecodeFileBytes {
                         hasPersistedPNG = Self.writePrivateFileAtomically(pngData, to: pngURL)
                     }
@@ -79,13 +83,14 @@ final class SnipHistoryDiskStore: Sendable {
                 Self.pruneUnreferencedFiles(in: directoryURL, keepingPNGNames: Set(manifest.map { "\($0.id.uuidString).png" }))
 
                 if hasPersistedPNG {
-                    onPersistedToDisk?(entry.id, pngURL)
+                    onPersistedToDisk?(id, pngURL)
                 }
             }
         }
     }
 
     func saveManifestOnly(_ manifest: [SnipHistoryManifestRecord]) {
+        retainPendingImages(in: manifest)
         ioQueue.async { [directoryURL] in
             autoreleasepool {
                 guard Self.verifyExistingSecureDirectory(at: directoryURL) else { return }
@@ -103,6 +108,7 @@ final class SnipHistoryDiskStore: Sendable {
     }
 
     func clearAll() {
+        pendingImages.withLock { $0.removeAll() }
         ioQueue.async { [directoryURL] in
             guard Self.verifyExistingSecureDirectory(at: directoryURL) else { return }
             Self.removeAllChildren(in: directoryURL)

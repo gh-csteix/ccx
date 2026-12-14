@@ -277,6 +277,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             self.startSnip(initialSelection: self.delayedSnipController.consumePendingInitialSelection())
         }
+        clipboardStore.onDeferredCopyFailed = { [weak self] in self?.showCopyIssue(.failed) }
         clipboardStore.onHistoryChanged = { [weak self] in
             guard let self else { return }
             self.menuBarController?.handleHistoryChanged()
