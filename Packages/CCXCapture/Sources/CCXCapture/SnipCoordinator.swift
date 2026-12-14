@@ -172,6 +172,11 @@ public final class SnipCoordinator {
     /// Purges remembered selection regions and shared annotation/GPU caches (e.g., on Clear History).
     public func purgeCachedResources() {
         lastSelectionByDisplay.removeAll()
+        releaseRenderingCaches()
+    }
+
+    /// Drop rebuildable data on memory pressure without losing the user's last selection.
+    public func releaseRenderingCaches() {
         AnnotationItem.clearTextMeasureCache()
         BrushCursorCache.shared.clear()
         MosaicImageCache.clearSharedGPUCaches()

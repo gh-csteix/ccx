@@ -559,6 +559,11 @@ struct OverlayLifecycleAndPerformanceTests {
         coordinator.recordSelectionForTesting(displayID: 1, rect: CGRect(x: 10, y: 20, width: 100, height: 80))
         #expect(coordinator.lastSelectionCountForTesting == 1)
 
+        _ = BrushCursorCache.shared.cursor(diameter: 24, kind: .freehand)
+        coordinator.releaseRenderingCaches()
+        #expect(coordinator.lastSelectionCountForTesting == 1)
+        #expect(BrushCursorCache.shared.cachedCountForTesting() == 0)
+
         // Seed BrushCursorCache, text measure cache, and shared GPU cache.
         _ = BrushCursorCache.shared.cursor(diameter: 18, kind: .freehand)
         #expect(BrushCursorCache.shared.cachedCountForTesting() >= 1)

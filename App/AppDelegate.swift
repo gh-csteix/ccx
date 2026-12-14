@@ -66,6 +66,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.toast = ToastHUD()
         super.init()
 
+        let pressure = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        pressure.setEventHandler { [weak self] in
+            MainActor.assumeIsolated { self?.snipCoordinator.releaseRenderingCaches() }
+        }
+        pressure.activate()
+        let pressureBox = UncheckedSendableBox(pressure)
+        teardownBag.register { pressureBox.value.cancel() }
+
         snipCoordinator.canPresentOverlay = { [weak self] in self?.canPresentCaptureOverDialogs() ?? false }
 
         let observerLock = self.didBecomeActiveObserverLock
