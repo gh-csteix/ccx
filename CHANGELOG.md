@@ -2,6 +2,15 @@
 
 All notable changes to **CCX (Control · Command · X)** are documented in this file.
 
+## [0.13.4] - 2026-12-14
+
+### Fixed
+
+- MP4 and MOV recordings preserve the static interval after the final screen update.
+- Recent Snips reports missing originals instead of exporting a cropped preview.
+- OCR and recording exports preserve newer clipboard writes. Failed copies no longer report success, and recordings remain available for Save As.
+- Temporary clipboard recordings expire independently of screenshot history under the 24-hour policy.
+
 ## [0.13.3] - 2026-12-12
 
 ### Improved

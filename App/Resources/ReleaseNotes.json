@@ -1,6 +1,61 @@
 {
   "entries": [
     {
+      "version": "0.13.4",
+      "date": "2026-12-14",
+      "summary": {
+        "en": "Recording tails, history and clipboard fixes",
+        "zhHans": "修复录屏片尾、历史截屏和剪贴板问题"
+      },
+      "sections": [
+        {
+          "kind": "fixed",
+          "items": [
+            {
+              "title": {
+                "en": "Static recording tails",
+                "zhHans": "录屏保留最后的静止画面"
+              },
+              "detail": {
+                "en": "Silent MP4 and MOV recordings keep the final image visible until you stop recording.",
+                "zhHans": "无声录制 MP4 或 MOV 时，即使画面不再变化，也会保留到停止录制的时刻。"
+              }
+            },
+            {
+              "title": {
+                "en": "Original screenshots",
+                "zhHans": "历史截屏使用原图"
+              },
+              "detail": {
+                "en": "If an original is unavailable, CCX reports it instead of copying, saving, pinning or recognizing a preview.",
+                "zhHans": "历史截屏原图不可用时会提示，不再用缩略图代替原图进行拷贝、保存、贴图或文字识别。"
+              }
+            },
+            {
+              "title": {
+                "en": "Clipboard changes",
+                "zhHans": "保留新拷贝的内容"
+              },
+              "detail": {
+                "en": "OCR and recording exports preserve newer clipboard content. If a recording cannot be copied, you can still save it.",
+                "zhHans": "文字识别和录屏导出期间拷贝的新内容会保留。录屏拷贝失败时仍可另存为文件。"
+              }
+            },
+            {
+              "title": {
+                "en": "Temporary recordings",
+                "zhHans": "临时录屏按时清理"
+              },
+              "detail": {
+                "en": "With 24-hour retention, temporary clipboard recordings expire even when Recent Snips is empty.",
+                "zhHans": "选择 24 小时后清理时，即使最近截屏为空，剪贴板中的临时录屏文件也会按期清理。"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.13.3",
       "date": "2026-12-12",
       "summary": {
