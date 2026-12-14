@@ -19,8 +19,8 @@ and [project.yml](project.yml) for build settings.
 - Route clipboard writes, including annotation and pin text, through `ClipboardStore` with `.currentHostOnly`.
   Keep Private Clipboard on by default. Its `org.nspasteboard.TransientType` and `org.nspasteboard.ConcealedType`
   markers are advisory. Skip marked external items. Inspect only advertised types when refreshing the menu.
-  Read external payloads on explicit pin actions.
-  Before clearing the clipboard, verify ownership. Check the revision before an asynchronous write.
+  Read external payloads on explicit pin actions. Check the revision before asynchronous writes.
+  History cleanup and quit must preserve other apps' copies. Only an explicit Clear clipboard may clear those.
 - Use `PrivateFileSecurity` for private storage. Preserve descriptor-based access, symlink and hard-link checks,
   `0700` directories and `0600` files. Use `AtomicFileWriter` for exports. Keep replacements owner-only where supported.
   Apply `LocalFileAccess` to reusable destinations and clipboard file imports. Reject network mounts, known cloud
@@ -77,6 +77,15 @@ and [project.yml](project.yml) for build settings.
   in localization resources. Check single-line prompts in Settings (368 pt), the popover (316 pt), onboarding
   (464 × 344 pt) and HUDs. Run `AppLocalizationLayoutTests` and `AppReleaseNotesTests` for affected UI copy.
 
+## Keep the guides current
+
+Update affected instructions in the same change as the behavior. Check shortcuts, defaults and bilingual
+settings help against the implementation. Keep user steps in [README.md](README.md), data handling and release
+safeguards in [SECURITY.md](SECURITY.md), and command options in the corresponding script's `--help`.
+For releases, match versions and dates in [CHANGELOG.md](CHANGELOG.md) and the
+[bilingual catalog](App/Resources/ReleaseNotes.json). Preserve historical entries.
+Run `python3 scripts/check-docs.py` for local links and release alignment. Review meaning and external links separately.
+
 ## Verify changes
 
 Run from the repository root. In sandboxed shells set `DEVELOPER_DIR` before Swift, `xcrun` or `xcodebuild`.
@@ -91,8 +100,8 @@ Choose the row that covers the change. `verify-all.sh` sets `DEVELOPER_DIR` and 
 
 | Change | Before handoff |
 | --- | --- |
-| Docs only | Check references. Run `git diff --check`, `git diff --cached --check` and `./scripts/check-secrets.sh --all`. |
-| Package code | `./scripts/verify-all.sh` checks secrets, shell syntax, diffs and all five package suites. |
+| Docs only | Run the docs check, `git diff --check`, `git diff --cached --check` and `./scripts/check-secrets.sh --all`. |
+| Packages or scripts | `./scripts/verify-all.sh` checks secrets, shell syntax, docs, diffs and all five package suites. |
 | App, integration or release | `./scripts/verify-all.sh --build` adds a Release build and Debug `CCXTests`. |
 
 Add regression tests in the affected package or `AppTests/`. For privacy and idle changes cover denial,
@@ -116,8 +125,8 @@ state what remains unverified.
   Keep `com.lizhichaox.ccx`, `LSUIElement`, accessory activation, high-resolution support,
   non-sandboxed entitlements and all three capture usage descriptions. Relaunch after the first screen recording grant.
 - For releases use `./scripts/bump-version.sh patch` for fixes, `minor` for new capabilities and `major` for breaking
-  changes. Update `CHANGELOG.md` and bilingual `App/Resources/ReleaseNotes.json`. Check the previous summary still
-  fits the history row. Use `scripts/package-release.sh` for Universal `arm64` and `x86_64` distribution.
+  changes. Check the previous summary still fits the history row in both languages.
+  Use `scripts/package-release.sh` for Universal `arm64` and `x86_64` distribution.
 - Preserve `AppUpdateURLPolicy` checks on redirects. Test both allowed repository owners and the pinned numeric
   API path. Keep SHA-256, pinned Ed25519 when configured, pre-extraction ZIP validation, Developer ID, bundle and
   team identity, Hardened Runtime, entitlements, trusted timestamp, notarization and post-exit ownership and

@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Runs local verification checks: secret audit, shell lint, git diff whitespace
-# check, all 5 SwiftPM package unit test suites, and an optional Release build
-# plus CCXTests host app unit test run.
+# Checks secrets, shell syntax, documentation, diffs and the five Swift packages.
+# Optionally builds Release and runs the CCXTests host suite.
 #
 # Usage: scripts/verify-all.sh [--build]
 #   --build     Also run ./scripts/build-and-run.sh --build-only --no-bump --release,
@@ -74,10 +73,13 @@ echo "==> [1/$TOTAL_STEPS] Secret & local-config audit"
 ./scripts/check-secrets.sh --all
 
 echo "==> [2/$TOTAL_STEPS] Shell syntax check (bash -n)"
-bash -n scripts/*.sh .githooks/*
+for script in scripts/*.sh .githooks/*; do
+  bash -n "$script"
+done
 echo "Shell syntax check passed."
 
-echo "==> [3/$TOTAL_STEPS] Whitespace & conflict marker check (git diff --check)"
+echo "==> [3/$TOTAL_STEPS] Documentation, whitespace and conflict markers"
+python3 scripts/check-docs.py
 git diff --check
 git diff --cached --check
 echo "Git diff check passed."
@@ -117,8 +119,8 @@ fi
 echo ""
 echo "${C_GREEN}${C_BOLD}==> ALL CHECKS PASSED (${SECONDS}s)${C_RESET}"
 echo "  ${C_GREEN}PASS${C_RESET}  Secrets audit (./scripts/check-secrets.sh --all)"
-echo "  ${C_GREEN}PASS${C_RESET}  Shell lint (bash -n scripts/*.sh .githooks/*)"
-echo "  ${C_GREEN}PASS${C_RESET}  Git diff check (git diff --check)"
+echo "  ${C_GREEN}PASS${C_RESET}  Shell syntax for scripts and Git hooks"
+echo "  ${C_GREEN}PASS${C_RESET}  Documentation and Git diff checks"
 echo "  ${C_GREEN}PASS${C_RESET}  SwiftPM tests (${#PACKAGES[@]}/${#PACKAGES[@]} packages: ${PACKAGES[*]})"
 if [[ "$RUN_BUILD" -eq 1 ]]; then
   echo "  ${C_GREEN}PASS${C_RESET}  Release build (./scripts/build-and-run.sh --build-only --no-bump --release)"
