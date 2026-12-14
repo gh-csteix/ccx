@@ -149,7 +149,7 @@ struct SettingsView: View {
                 .disabled(!hotKeyState.hasClearableHistory)
             }
 
-            SettingsFooter()
+            SettingsFooter(updateManager: updateManager)
                 .frame(maxWidth: .infinity, alignment: .center)
         }
         .id(hotKeyState.languageRevision)
@@ -428,10 +428,7 @@ struct UpdatesSettingRow: View {
     private var statusSubtitle: String {
         switch updateManager.state {
         case .idle:
-            return SettingsCopy.updatesIdleSubtitle(
-                autoCheck: updateManager.automaticallyChecksForUpdates,
-                autoInstall: updateManager.automaticallyInstallsUpdates
-            )
+            return updateManager.updateMode.localizedIdleSubtitle
         case .checking:
             return CCXL10n.text("Checking…", zh: "检查中…")
         case .upToDate:
@@ -467,24 +464,6 @@ struct UpdatesSettingRow: View {
         case .idle, .checking, .upToDate, .downloading, .verifying, .installing:
             return .secondary
         }
-    }
-
-    private var currentUpdateMode: SettingsUpdateMode {
-        SettingsUpdateMode.from(
-            autoCheck: updateManager.automaticallyChecksForUpdates,
-            autoInstall: updateManager.automaticallyInstallsUpdates
-        )
-    }
-
-    private var updateModeBinding: Binding<SettingsUpdateMode> {
-        Binding(
-            get: { currentUpdateMode },
-            set: { newMode in
-                Task { @MainActor in
-                    newMode.apply(to: updateManager)
-                }
-            }
-        )
     }
 
     var body: some View {
@@ -604,8 +583,10 @@ struct UpdatesSettingRow: View {
         switch updateManager.state {
         case .idle, .upToDate:
             HStack(spacing: spacing) {
-                updateActionButton(title: SettingsCopy.checkUpdatesButton, prominent: false, width: buttonWidth) {
-                    updateManager.checkForUpdates(userInitiated: true)
+                if updateManager.updateMode != .offline {
+                    updateActionButton(title: SettingsCopy.checkUpdatesButton, prominent: false, width: buttonWidth) {
+                        updateManager.checkForUpdates(userInitiated: true)
+                    }
                 }
                 updateModePicker
             }
@@ -692,7 +673,7 @@ struct UpdatesSettingRow: View {
     }
 
     private var updateModePicker: some View {
-        Picker("", selection: updateModeBinding) {
+        Picker("", selection: $updateManager.updateMode) {
             ForEach(SettingsUpdateMode.allCases, id: \.self) { mode in
                 Text(mode.localizedTitle).tag(mode)
             }
@@ -702,6 +683,6 @@ struct UpdatesSettingRow: View {
         .controlSize(.small)
         .frame(width: SettingsCopy.updateModePickerWidth)
         .accessibilityLabel(SettingsCopy.updateModeAccessibilityLabel)
-        .help(currentUpdateMode.localizedTooltip)
+        .help(updateManager.updateMode.localizedTooltip)
     }
 }

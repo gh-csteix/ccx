@@ -76,6 +76,7 @@ struct SettingsIdentityHeader: View {
 }
 
 struct SettingsFooter: View {
+    @ObservedObject var updateManager: AppUpdateManager
     private static let authorURL = URL(string: "https://lizhichao.com")
     @State private var isHoveringAuthor = false
 
@@ -91,20 +92,26 @@ struct SettingsFooter: View {
                 Text("Made By ")
                     .foregroundStyle(.tertiary)
 
-                Button {
-                    if let url = Self.authorURL {
-                        NSWorkspace.shared.open(url)
-                    }
-                } label: {
+                if updateManager.updateMode == .offline {
                     Text("LIZHICHAO")
                         .fontWeight(.semibold)
-                        .foregroundStyle(isHoveringAuthor ? Color.accentColor : Color.secondary)
-                        .underline(isHoveringAuthor)
-                }
-                .buttonStyle(.plain)
-                .pointerStyle(.link)
-                .onHover { hovering in
-                    isHoveringAuthor = hovering
+                        .foregroundStyle(.secondary)
+                } else {
+                    Button {
+                        if let url = Self.authorURL {
+                            NSWorkspace.shared.open(url)
+                        }
+                    } label: {
+                        Text("LIZHICHAO")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(isHoveringAuthor ? Color.accentColor : Color.secondary)
+                            .underline(isHoveringAuthor)
+                    }
+                    .buttonStyle(.plain)
+                    .pointerStyle(.link)
+                    .onHover { hovering in
+                        isHoveringAuthor = hovering
+                    }
                 }
 
                 Text(" with ❤️.")

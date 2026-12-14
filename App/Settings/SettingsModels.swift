@@ -10,28 +10,13 @@ enum SettingsDisclosureSection: Hashable, Sendable {
     case resourceUsage
 }
 
-/// Unified 3-state update preference backed by `AppUpdateManager.automaticallyChecksForUpdates`
-/// and `AppUpdateManager.automaticallyInstallsUpdates`.
-enum SettingsUpdateMode: String, CaseIterable, Hashable, Sendable {
-    case manual
-    case autoCheck
-    case autoInstall
+typealias SettingsUpdateMode = AppUpdateMode
 
-    static func from(autoCheck: Bool, autoInstall: Bool) -> SettingsUpdateMode {
-        guard autoCheck else { return .manual }
-        return autoInstall ? .autoInstall : .autoCheck
-    }
-
-    var automaticallyChecks: Bool {
-        self != .manual
-    }
-
-    var automaticallyInstalls: Bool {
-        self == .autoInstall
-    }
-
+extension AppUpdateMode {
     var localizedTitle: String {
         switch self {
+        case .offline:
+            CCXL10n.resource("Offline", table: "Privacy")
         case .manual:
             CCXL10n.text("Manual", zh: "手动")
         case .autoCheck:
@@ -43,6 +28,8 @@ enum SettingsUpdateMode: String, CaseIterable, Hashable, Sendable {
 
     var localizedIdleSubtitle: String {
         switch self {
+        case .offline:
+            CCXL10n.resource("No network access", table: "Privacy")
         case .manual:
             CCXL10n.text("Check on demand", zh: "仅手动检查")
         case .autoCheck:
@@ -54,6 +41,8 @@ enum SettingsUpdateMode: String, CaseIterable, Hashable, Sendable {
 
     var localizedTooltip: String {
         switch self {
+        case .offline:
+            CCXL10n.resource("Updates are offline. Choose Manual to check GitHub on demand.", table: "Privacy")
         case .manual:
             CCXL10n.text(
                 "Only check for updates when you click Check",
@@ -69,22 +58,6 @@ enum SettingsUpdateMode: String, CaseIterable, Hashable, Sendable {
                 "Check daily, download verified updates, and install when idle or quitting",
                 zh: "每日检查并下载校验更新，在空闲或退出时平滑安装"
             )
-        }
-    }
-
-    @MainActor
-    func apply(to updateManager: AppUpdateManager) {
-        let targetChecks = automaticallyChecks
-        let targetInstalls = automaticallyInstalls
-        // Disable auto-install before mutating auto-check so disabling never transiently triggers auto-install.
-        if !targetInstalls && updateManager.automaticallyInstallsUpdates != targetInstalls {
-            updateManager.automaticallyInstallsUpdates = targetInstalls
-        }
-        if updateManager.automaticallyChecksForUpdates != targetChecks {
-            updateManager.automaticallyChecksForUpdates = targetChecks
-        }
-        if targetInstalls && updateManager.automaticallyInstallsUpdates != targetInstalls {
-            updateManager.automaticallyInstallsUpdates = targetInstalls
         }
     }
 }
@@ -199,10 +172,6 @@ enum SettingsCopy {
             "View Release Notes · Right-click to copy version",
             zh: "点击查看更新记录 · 右键拷贝版本号"
         )
-    }
-
-    static func updatesIdleSubtitle(autoCheck: Bool, autoInstall: Bool) -> String {
-        SettingsUpdateMode.from(autoCheck: autoCheck, autoInstall: autoInstall).localizedIdleSubtitle
     }
 
     static func languageTooltip(for preference: CCXLanguagePreference) -> String {

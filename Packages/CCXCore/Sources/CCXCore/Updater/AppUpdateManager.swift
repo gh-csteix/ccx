@@ -6,8 +6,7 @@ import os
 /// silent idle/quit installation, and zero-wait manual atomic restarts.
 @MainActor
 public final class AppUpdateManager: ObservableObject {
-    public static let autoCheckKey = "CCXAutoCheckUpdates"
-    public static let autoInstallKey = "CCXAutoInstallUpdates"
+    public nonisolated static let updateModeKey = "CCXUpdateNetworkMode"
     public nonisolated static let manifestSigningPublicKeyInfoKey = "CCXManifestSigningPublicKey"
     public static let lastCheckDateKey = "CCXLastUpdateCheckDate"
     public static let dismissedBannerVersionKey = "CCXDismissedUpdateBannerVersion"
@@ -46,27 +45,44 @@ public final class AppUpdateManager: ObservableObject {
     }
 
     private struct LifecycleState: Sendable {
+        var scheduledCheckTask: Task<Void, Never>?
         var activeTask: Task<Void, Never>?
         var idleInstallTask: Task<Void, Never>?
         var preparedUpdate: PreparedUpdate?
     }
 
     @Published public internal(set) var state: AppUpdateState = .idle
-    @Published public var automaticallyChecksForUpdates: Bool {
+    /// A single explicit choice gates both network access and unattended installs.
+    @Published public var updateMode: AppUpdateMode {
         didSet {
-            userDefaults.set(automaticallyChecksForUpdates, forKey: Self.autoCheckKey)
+            guard updateMode != oldValue else { return }
+            userDefaults.set(updateMode.rawValue, forKey: Self.updateModeKey)
+            if updateMode == .offline {
+                cancelDownload()
+                clearPreparedUpdate()
+                state = .idle
+            } else if activeTask != nil, isBackgroundUpdateTask {
+                switch state {
+                case .checking where !automaticallyChecksForUpdates:
+                    cancelDownload()
+                case .downloading, .verifying:
+                    if !automaticallyInstallsUpdates { cancelDownload() }
+                default:
+                    break
+                }
+            }
+            syncBackgroundSchedule()
             handleAutoInstallPolicyChanged()
         }
     }
-    /// Opt-in policy controlling whether discovered updates are automatically pre-downloaded in
-    /// the background and silently installed on idle/quit. Defaults to `false` so automatic checks
-    /// only fetch release metadata and surface `.available(release)` until the user clicks Update
-    /// or explicitly opts in.
-    @Published public var automaticallyInstallsUpdates: Bool {
-        didSet {
-            userDefaults.set(automaticallyInstallsUpdates, forKey: Self.autoInstallKey)
-            handleAutoInstallPolicyChanged()
-        }
+    public var automaticallyChecksForUpdates: Bool { updateMode.automaticallyChecks }
+    public var automaticallyInstallsUpdates: Bool { updateMode == .autoInstall }
+    public var schedulesBackgroundChecks = false {
+        didSet { syncBackgroundSchedule() }
+    }
+    internal var scheduledCheckTask: Task<Void, Never>? {
+        get { lifecycleState.withLock(\.scheduledCheckTask) }
+        set { lifecycleState.withLock { $0.scheduledCheckTask = newValue } }
     }
     @Published public internal(set) var lastCheckDate: Date?
     @Published public internal(set) var dismissedBannerVersion: String?
@@ -115,6 +131,7 @@ public final class AppUpdateManager: ObservableObject {
     private let teardownBag = TeardownBag()
 
     internal var activeTaskID = UUID()
+    internal var isBackgroundUpdateTask = false
     internal var inFlightStagingDirURL: URL?
     internal var drainingCancelledTasks: [UUID: Task<Void, Never>] = [:]
     internal var idleInstallTaskID = UUID()
@@ -242,16 +259,9 @@ public final class AppUpdateManager: ObservableObject {
         self.onUserFacingError = onUserFacingError
         self.terminateHandler = terminateHandler
 
-        if userDefaults.object(forKey: Self.autoCheckKey) == nil {
-            self.automaticallyChecksForUpdates = true
-        } else {
-            self.automaticallyChecksForUpdates = userDefaults.bool(forKey: Self.autoCheckKey)
-        }
-        if userDefaults.object(forKey: Self.autoInstallKey) == nil {
-            self.automaticallyInstallsUpdates = false
-        } else {
-            self.automaticallyInstallsUpdates = userDefaults.bool(forKey: Self.autoInstallKey)
-        }
+        // A legacy check-on-launch default is not consent to contact GitHub.
+        self.updateMode = userDefaults.string(forKey: Self.updateModeKey)
+            .flatMap(AppUpdateMode.init(rawValue:)) ?? .offline
         self.lastCheckDate = userDefaults.object(forKey: Self.lastCheckDateKey) as? Date
         self.dismissedBannerVersion = userDefaults.string(forKey: Self.dismissedBannerVersionKey)
 
@@ -259,11 +269,13 @@ public final class AppUpdateManager: ObservableObject {
         teardownBag.register {
             let snapshot = lifecycleState.withLock { state -> LifecycleState in
                 let current = state
+                state.scheduledCheckTask = nil
                 state.idleInstallTask = nil
                 state.activeTask = nil
                 state.preparedUpdate = nil
                 return current
             }
+            snapshot.scheduledCheckTask?.cancel()
             snapshot.idleInstallTask?.cancel()
             snapshot.activeTask?.cancel()
             if let preparedStagingDir = snapshot.preparedUpdate?.stagingDirURL {
@@ -336,7 +348,7 @@ public final class AppUpdateManager: ObservableObject {
     /// (`.readyToInstall`), skips downloading, re-verifies the bundle signature off the main thread
     /// to prevent TOCTOU tampering, and relaunches immediately.
     public func installAvailableUpdate() {
-        guard hasValidCurrentVersion, !isBusy, let release = availableRelease else { return }
+        guard updateMode != .offline, hasValidCurrentVersion, !isBusy, let release = availableRelease else { return }
         guard release.version > currentVersion else {
             clearPreparedUpdate()
             state = .upToDate(checkedAt: Date())
@@ -364,6 +376,7 @@ public final class AppUpdateManager: ObservableObject {
         if let prepared = preparedUpdate, prepared.release.version == release.version {
             let taskID = UUID()
             activeTaskID = taskID
+            isBackgroundUpdateTask = false
             state = .verifying(release)
 
             let resolveCurrentBundleID = self.resolveCurrentBundleID
@@ -478,7 +491,7 @@ public final class AppUpdateManager: ObservableObject {
     /// app relaunch or a pending install-and-restart request).
     @discardableResult
     public func applyPreparedUpdateOnQuitIfReady(relaunch: Bool = false) -> Bool {
-        guard hasValidCurrentVersion else {
+        guard updateMode != .offline, hasValidCurrentVersion else {
             pendingInstallOnTerminate = nil
             return false
         }
@@ -672,7 +685,7 @@ public final class AppUpdateManager: ObservableObject {
     }
 
     internal var userAgent: String {
-        "CCX/\(currentVersion.description) (macOS)"
+        "CCX-Updater"
     }
 
     internal func cancelActiveTask() {

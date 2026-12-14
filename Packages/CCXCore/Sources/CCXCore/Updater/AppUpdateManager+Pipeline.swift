@@ -216,9 +216,11 @@ extension AppUpdateManager {
         autoInstallImmediately: Bool,
         silentFailure: Bool
     ) {
+        guard updateMode != .offline else { return }
         cancelIdleInstallTask()
         let taskID = UUID()
         activeTaskID = taskID
+        isBackgroundUpdateTask = !autoInstallImmediately
         state = .downloading(release, progress: 0)
 
         activeTask = Task { @MainActor [weak self] in
@@ -246,7 +248,8 @@ extension AppUpdateManager {
         autoInstallImmediately: Bool,
         silentFailure: Bool
     ) async {
-        guard hasValidCurrentVersion, !Task.isCancelled, activeTaskID == taskID else { return }
+        guard updateMode != .offline, hasValidCurrentVersion, !Task.isCancelled, activeTaskID == taskID else { return }
+        isBackgroundUpdateTask = !autoInstallImmediately
         guard release.version > currentVersion else {
             clearPreparedUpdate()
             state = .upToDate(checkedAt: Date())
@@ -451,6 +454,7 @@ extension AppUpdateManager {
     }
 
     internal func performCheckForUpdates(userInitiated: Bool, now: Date) {
+        guard updateMode != .offline, userInitiated || automaticallyChecksForUpdates else { return }
         guard hasValidCurrentVersion else {
             if userInitiated {
                 let message = AppUpdateError.invalidBundleMetadata.errorDescription
@@ -476,6 +480,7 @@ extension AppUpdateManager {
         let previousRelease = availableRelease
         let taskID = UUID()
         activeTaskID = taskID
+        isBackgroundUpdateTask = !userInitiated
         state = .checking
 
         let transport = self.transport
@@ -492,6 +497,8 @@ extension AppUpdateManager {
             }
 
             do {
+                try Task.checkCancellation()
+                guard self.activeTaskID == taskID, self.updateMode != .offline else { return }
                 let data = try await transport.fetchData(
                     from: AppUpdateURLPolicy.latestReleaseAPIURL,
                     maxBytes: GitHubReleaseParser.maxMetadataBytes,

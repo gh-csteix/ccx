@@ -175,6 +175,8 @@ public final class URLSessionAppUpdateTransport: AppUpdateTransport {
                     continuation: continuation
                 )
                 let config = URLSessionConfiguration.ephemeral
+                config.urlCredentialStorage = nil
+                config.httpCookieStorage = nil
                 config.httpShouldSetCookies = false
                 config.httpCookieAcceptPolicy = .never
                 config.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -317,6 +319,7 @@ internal final class StreamingUpdateSessionDelegate: NSObject, URLSessionDataDel
         sanitizedRequest.httpShouldHandleCookies = false
         sanitizedRequest.setValue(nil, forHTTPHeaderField: "Authorization")
         sanitizedRequest.setValue(nil, forHTTPHeaderField: "Cookie")
+        sanitizedRequest.setValue(nil, forHTTPHeaderField: "Referer")
         completionHandler(sanitizedRequest)
     }
 

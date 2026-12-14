@@ -10,7 +10,7 @@ final class AppTerminationAndArbiterTests: XCTestCase {
     private final class DummyConsumer {}
 
     func testCaptureEntryAndPresentationYieldToModalDialog() {
-        let delegate = AppDelegate()
+        let delegate = AppDelegate(clipboardStore: ClipboardStore(pasteboard: InMemoryClipboardPasteboard()))
         let alert = NSAlert()
         alert.messageText = "Pending confirmation"
         let session = NSApp.beginModalSession(for: alert.window)
@@ -667,7 +667,7 @@ final class AppTerminationAndArbiterTests: XCTestCase {
         XCTAssertEqual(events, ["apply:true"])
     }
 
-    func testInfoPlistWiresManifestSigningPublicKeyAndUpdaterDefaultsToCheckOnly() throws {
+    func testInfoPlistWiresManifestSigningPublicKeyAndUpdaterDefaultsToOffline() throws {
         if Bundle.main.bundleIdentifier == "com.lizhichaox.ccx" {
             XCTAssertNotNil(
                 Bundle.main.infoDictionary?[AppUpdateManager.manifestSigningPublicKeyInfoKey],
@@ -712,45 +712,23 @@ final class AppTerminationAndArbiterTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let manager = AppUpdateManager(userDefaults: defaults)
-        XCTAssertTrue(manager.automaticallyChecksForUpdates)
-        XCTAssertFalse(
-            manager.automaticallyInstallsUpdates,
-            "Fresh installs must default to check-only updates until the user opts into auto-install"
-        )
+        XCTAssertEqual(manager.updateMode, .offline)
+        XCTAssertFalse(manager.automaticallyChecksForUpdates)
+        XCTAssertFalse(manager.automaticallyInstallsUpdates)
     }
 
     func testSettingsUpdateModeMappingAndStateTransitions() {
-        XCTAssertEqual(SettingsUpdateMode.from(autoCheck: false, autoInstall: false), .manual)
-        XCTAssertEqual(SettingsUpdateMode.from(autoCheck: false, autoInstall: true), .manual)
-        XCTAssertEqual(SettingsUpdateMode.from(autoCheck: true, autoInstall: false), .autoCheck)
-        XCTAssertEqual(SettingsUpdateMode.from(autoCheck: true, autoInstall: true), .autoInstall)
-
         let suiteName = "com.lizhichaox.ccx.tests.update-mode.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let manager = AppUpdateManager(userDefaults: defaults)
-        XCTAssertEqual(
-            SettingsUpdateMode.from(
-                autoCheck: manager.automaticallyChecksForUpdates,
-                autoInstall: manager.automaticallyInstallsUpdates
-            ),
-            .autoCheck
-        )
-
-        SettingsUpdateMode.autoInstall.apply(to: manager)
-        XCTAssertTrue(manager.automaticallyChecksForUpdates)
-        XCTAssertTrue(manager.automaticallyInstallsUpdates)
-
-        SettingsUpdateMode.manual.apply(to: manager)
-        XCTAssertFalse(manager.automaticallyChecksForUpdates)
-        XCTAssertFalse(manager.automaticallyInstallsUpdates)
-
-        // Simulate a legacy inconsistent state (autoCheck=false, autoInstall=true) switching to .autoCheck.
-        manager.automaticallyInstallsUpdates = true
-        SettingsUpdateMode.autoCheck.apply(to: manager)
-        XCTAssertTrue(manager.automaticallyChecksForUpdates)
-        XCTAssertFalse(manager.automaticallyInstallsUpdates)
+        for mode in [SettingsUpdateMode.autoInstall, .manual, .autoCheck, .offline] {
+            manager.updateMode = mode
+            XCTAssertEqual(manager.automaticallyChecksForUpdates, mode == .autoCheck || mode == .autoInstall)
+            XCTAssertEqual(manager.automaticallyInstallsUpdates, mode == .autoInstall)
+            XCTAssertEqual(AppUpdateManager(userDefaults: defaults).updateMode, mode)
+        }
     }
 
     func testLanguagePreferenceLiveSwitchRefreshesCopyAndControllers() {

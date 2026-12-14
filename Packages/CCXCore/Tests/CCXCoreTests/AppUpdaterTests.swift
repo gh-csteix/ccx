@@ -11,6 +11,7 @@ import XCTest
 
 private final class MockAppUpdateTransport: AppUpdateTransport, @unchecked Sendable {
     enum FetchOutcome: Sendable {
+        case suspend
         case data(Data)
         case error(Error)
     }
@@ -55,6 +56,9 @@ private final class MockAppUpdateTransport: AppUpdateTransport, @unchecked Senda
             throw AppUpdateError.networkUnavailable
         }
         switch outcome {
+        case .suspend:
+            try await Task.sleep(for: .seconds(5))
+            throw AppUpdateError.networkUnavailable
         case .data(let data):
             guard data.count <= maxBytes else { throw AppUpdateError.responseTooLarge }
             return data
@@ -131,11 +135,13 @@ final class AppUpdaterTests: XCTestCase {
         return dir
     }
 
-    private func makeTestUserDefaults() -> UserDefaults {
+    private func makeTestUserDefaults(mode: AppUpdateMode? = .autoCheck) -> UserDefaults {
         let suite = "com.lizhichaox.ccx.tests.\(UUID().uuidString)"
         createdSuites.append(suite)
         let defaults = UserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
+        // The mock transport tests below exercise an explicitly enabled updater.
+        if let mode { defaults.set(mode.rawValue, forKey: AppUpdateManager.updateModeKey) }
         return defaults
     }
 
@@ -560,6 +566,92 @@ final class AppUpdaterTests: XCTestCase {
     // MARK: 7. AppUpdateManager State Machine
 
     @MainActor
+    func testOfflineDefaultRejectsLegacyConsentAndEveryCheckEntryPoint() async throws {
+        for legacy in [false, true] {
+            let defaults = makeTestUserDefaults(mode: nil)
+            if legacy {
+                defaults.set(true, forKey: "CCXAutoCheckUpdates")
+                defaults.set(true, forKey: "CCXAutoInstallUpdates")
+                defaults.set("invalid", forKey: AppUpdateManager.updateModeKey)
+            }
+            let transport = MockAppUpdateTransport()
+            let manager = AppUpdateManager(
+                userDefaults: defaults,
+                currentVersion: AppSemanticVersion(major: 0, minor: 3, patch: 1),
+                transport: transport
+            )
+            manager.schedulesBackgroundChecks = true
+            XCTAssertEqual(manager.updateMode, .offline)
+            XCTAssertNil(manager.scheduledCheckTask)
+            manager.checkForUpdatesInBackgroundIfDue()
+            manager.checkForUpdates(userInitiated: false)
+            manager.checkForUpdates(userInitiated: true)
+            manager.installAvailableUpdate()
+            await manager.waitForActiveTask()
+            XCTAssertEqual(transport.fetchCount, 0)
+            XCTAssertEqual(transport.downloadCount, 0)
+            XCTAssertNil(manager.lastCheckDate)
+            XCTAssertEqual(manager.userAgent, "CCX-Updater")
+        }
+    }
+
+    @MainActor
+    func testBackgroundScheduleRequiresOptInAndReturningOfflineStopsAQueuedCheck() async throws {
+        let defaults = makeTestUserDefaults(mode: .manual)
+        let transport = MockAppUpdateTransport()
+        let manager = AppUpdateManager(
+            userDefaults: defaults,
+            currentVersion: AppSemanticVersion(major: 0, minor: 3, patch: 1),
+            transport: transport
+        )
+        manager.schedulesBackgroundChecks = true
+        XCTAssertNil(manager.scheduledCheckTask)
+        manager.checkForUpdates(userInitiated: false)
+        await manager.waitForActiveTask()
+        XCTAssertEqual(transport.fetchCount, 0)
+        manager.updateMode = .autoCheck
+        let timer = try XCTUnwrap(manager.scheduledCheckTask)
+        manager.checkForUpdatesInBackgroundIfDue()
+        XCTAssertNotNil(manager.activeTask)
+        manager.updateMode = .offline
+        XCTAssertTrue(timer.isCancelled)
+        XCTAssertNil(manager.scheduledCheckTask)
+        XCTAssertNil(manager.activeTask)
+        await manager.waitForPendingCleanupTasks()
+        XCTAssertEqual(transport.fetchCount, 0)
+        XCTAssertEqual(manager.state, .idle)
+        XCTAssertEqual(AppUpdateManager(userDefaults: defaults, transport: transport).updateMode, .offline)
+        manager.updateMode = .autoInstall
+        XCTAssertNotNil(manager.scheduledCheckTask)
+        manager.schedulesBackgroundChecks = false
+        XCTAssertNil(manager.scheduledCheckTask)
+    }
+
+    @MainActor
+    func testDisablingBackgroundChecksCancelsInflightRequestWithoutPublishingStaleState() async throws {
+        for mode in [AppUpdateMode.manual, .offline] {
+            let transport = MockAppUpdateTransport()
+            transport.stubFetch(url: AppUpdateURLPolicy.latestReleaseAPIURL, outcome: .suspend)
+            let manager = AppUpdateManager(
+                userDefaults: makeTestUserDefaults(),
+                currentVersion: AppSemanticVersion(major: 0, minor: 3, patch: 1),
+                transport: transport
+            )
+            manager.checkForUpdatesInBackgroundIfDue()
+            let active = try XCTUnwrap(manager.activeTask)
+            let deadline = ContinuousClock.now + .seconds(2)
+            while transport.fetchCount == 0, ContinuousClock.now < deadline { await Task.yield() }
+            XCTAssertEqual(transport.fetchCount, 1)
+            manager.updateMode = mode
+            XCTAssertTrue(active.isCancelled)
+            await manager.waitForPendingCleanupTasks()
+            XCTAssertEqual(manager.state, .idle)
+            XCTAssertEqual(transport.downloadCount, 0)
+            XCTAssertNil(manager.lastCheckDate)
+        }
+    }
+
+    @MainActor
     func testAutoCheckRespectsThrottleAndToggle() async throws {
         let defaults = makeTestUserDefaults()
         let transport = MockAppUpdateTransport()
@@ -573,7 +665,7 @@ final class AppUpdaterTests: XCTestCase {
         )
 
         // Disabled auto-check skips network
-        manager.automaticallyChecksForUpdates = false
+        manager.updateMode = .manual
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         manager.checkForUpdatesInBackgroundIfDue(now: t0)
         await manager.waitForActiveTask()
@@ -581,7 +673,7 @@ final class AppUpdaterTests: XCTestCase {
         XCTAssertEqual(manager.state, .idle)
 
         // Re-enable -> first check runs
-        manager.automaticallyChecksForUpdates = true
+        manager.updateMode = .autoCheck
         manager.checkForUpdatesInBackgroundIfDue(now: t0)
         await manager.waitForActiveTask()
         XCTAssertEqual(transport.fetchCount, 1)
@@ -726,7 +818,7 @@ final class AppUpdaterTests: XCTestCase {
             onBlockedByActiveSession: { blockedCountBox.value += 1 },
             terminateHandler: { terminatedCountBox.value += 1 }
         )
-        manager.automaticallyChecksForUpdates = false
+        manager.updateMode = .manual
 
         manager.checkForUpdates(userInitiated: true)
         await manager.waitForActiveTask()
@@ -848,7 +940,7 @@ final class AppUpdaterTests: XCTestCase {
                 reportedErrors.value.append(message)
             }
         )
-        manager.automaticallyChecksForUpdates = false
+        manager.updateMode = .manual
 
         manager.checkForUpdates(userInitiated: true)
         await manager.waitForActiveTask()
@@ -1065,7 +1157,7 @@ final class AppUpdaterTests: XCTestCase {
 
         XCTAssertTrue(manager.automaticallyChecksForUpdates)
         XCTAssertFalse(manager.automaticallyInstallsUpdates)
-        manager.automaticallyInstallsUpdates = true
+        manager.updateMode = .autoInstall
         let t0 = Date(timeIntervalSince1970: 1_700_000_000)
         manager.checkForUpdatesInBackgroundIfDue(now: t0)
         await manager.waitForActiveTask()
@@ -1123,7 +1215,7 @@ final class AppUpdaterTests: XCTestCase {
             canInstallSilentlyNow: { false },
             terminateHandler: { terminateCount.value += 1 }
         )
-        manager.automaticallyInstallsUpdates = true
+        manager.updateMode = .autoInstall
 
         manager.checkForUpdatesInBackgroundIfDue(now: Date())
         await manager.waitForActiveTask()
@@ -1174,7 +1266,7 @@ final class AppUpdaterTests: XCTestCase {
             canInstallSilentlyNow: { canInstallSilently.value },
             terminateHandler: { terminateCount.value += 1 }
         )
-        manager.automaticallyInstallsUpdates = true
+        manager.updateMode = .autoInstall
 
         manager.checkForUpdatesInBackgroundIfDue(now: Date())
         await manager.waitForActiveTask()
@@ -1232,7 +1324,7 @@ final class AppUpdaterTests: XCTestCase {
             canInstallSilentlyNow: { canInstallSilently.value },
             terminateHandler: { terminateCount.value += 1 }
         )
-        manager.automaticallyInstallsUpdates = true
+        manager.updateMode = .autoInstall
 
         manager.checkForUpdatesInBackgroundIfDue(now: Date())
         await manager.waitForActiveTask()
@@ -1283,27 +1375,26 @@ final class AppUpdaterTests: XCTestCase {
             },
             canInstallSilentlyNow: { false }
         )
-        manager.automaticallyInstallsUpdates = true
+        manager.updateMode = .autoInstall
 
         manager.checkForUpdatesInBackgroundIfDue(now: Date())
         await manager.waitForActiveTask()
         XCTAssertEqual(verifyCount.value, 1)
 
         // Auto-check OFF -> quit hook cleanly no-ops
-        manager.automaticallyChecksForUpdates = false
+        manager.updateMode = .manual
         XCTAssertFalse(manager.applyPreparedUpdateOnQuitIfReady())
         XCTAssertEqual(verifyCount.value, 1)
         XCTAssertEqual(relaunchFlags.value, [])
 
         // Auto-check ON but auto-install OFF -> quit hook cleanly no-ops
-        manager.automaticallyChecksForUpdates = true
-        manager.automaticallyInstallsUpdates = false
+        manager.updateMode = .autoCheck
         XCTAssertFalse(manager.applyPreparedUpdateOnQuitIfReady())
         XCTAssertEqual(verifyCount.value, 1)
         XCTAssertEqual(relaunchFlags.value, [])
 
         // Both auto-check and auto-install ON -> quit hook synchronously re-verifies and installs with relaunch: false
-        manager.automaticallyInstallsUpdates = true
+        manager.updateMode = .autoInstall
         XCTAssertTrue(manager.applyPreparedUpdateOnQuitIfReady())
         XCTAssertEqual(verifyCount.value, 2)
         XCTAssertEqual(relaunchFlags.value, [false])
@@ -1347,7 +1438,7 @@ final class AppUpdaterTests: XCTestCase {
             canInstallSilentlyNow: { false },
             terminateHandler: { terminateCount.value += 1 }
         )
-        manager.automaticallyInstallsUpdates = true
+        manager.updateMode = .autoInstall
 
         manager.checkForUpdatesInBackgroundIfDue(now: Date())
         await manager.waitForActiveTask()
@@ -1406,7 +1497,7 @@ final class AppUpdaterTests: XCTestCase {
             canInstallSilentlyNow: { false },
             terminateHandler: { terminateCount.value += 1 }
         )
-        manager.automaticallyInstallsUpdates = true
+        manager.updateMode = .autoInstall
 
         manager.checkForUpdatesInBackgroundIfDue(now: Date())
         await manager.waitForActiveTask()
@@ -1453,7 +1544,7 @@ final class AppUpdaterTests: XCTestCase {
                 reportedErrors.value.append(message)
             }
         )
-        manager.automaticallyInstallsUpdates = true
+        manager.updateMode = .autoInstall
 
         manager.checkForUpdatesInBackgroundIfDue(now: Date())
         await manager.waitForActiveTask()
@@ -1493,14 +1584,14 @@ final class AppUpdaterTests: XCTestCase {
             canInstallSilentlyNow: { true },
             terminateHandler: { terminateCount.value += 1 }
         )
-        manager.automaticallyInstallsUpdates = true
+        manager.updateMode = .autoInstall
 
         manager.checkForUpdatesInBackgroundIfDue(now: Date())
         await manager.waitForActiveTask()
 
         // Debounce timer is pending -> disable auto-check before it fires
         try await Task.sleep(for: .milliseconds(40))
-        manager.automaticallyChecksForUpdates = false
+        manager.updateMode = .manual
 
         try await Task.sleep(for: .milliseconds(320))
         await manager.waitForIdleInstallTask()
@@ -2011,7 +2102,7 @@ final class AppUpdaterTests: XCTestCase {
             canInstallSilentlyNow: { false },
             terminateHandler: {}
         )
-        manager.automaticallyInstallsUpdates = true
+        manager.updateMode = .autoInstall
 
         manager.checkForUpdatesInBackgroundIfDue(now: Date())
         await manager.waitForActiveTask()
@@ -2059,7 +2150,7 @@ final class AppUpdaterTests: XCTestCase {
             },
             canInstallSilentlyNow: { false }
         )
-        manager2.automaticallyInstallsUpdates = true
+        manager2.updateMode = .autoInstall
 
         manager2.checkForUpdatesInBackgroundIfDue(now: Date())
         await manager2.waitForActiveTask()
@@ -2271,7 +2362,7 @@ final class AppUpdaterTests: XCTestCase {
             verifyHandler: { _, _, _, _ in },
             canInstallSilentlyNow: { false }
         )
-        manager.automaticallyInstallsUpdates = true
+        manager.updateMode = .autoInstall
 
         manager.checkForUpdatesInBackgroundIfDue(now: Date())
         await manager.waitForActiveTask()
@@ -2335,7 +2426,7 @@ final class AppUpdaterTests: XCTestCase {
             canInstallSilentlyNow: { canInstallSilently.value },
             terminateHandler: { terminateCount.value += 1 }
         )
-        manager.automaticallyInstallsUpdates = true
+        manager.updateMode = .autoInstall
 
         manager.checkForUpdatesInBackgroundIfDue(now: Date())
         await manager.waitForActiveTask()
@@ -2374,7 +2465,7 @@ final class AppUpdaterTests: XCTestCase {
 
         // Manual retry reuses the preserved preparedUpdate with zero extra network downloads,
         // even when automaticallyChecksForUpdates is turned off.
-        manager.automaticallyChecksForUpdates = false
+        manager.updateMode = .manual
         manager.installAvailableUpdate()
         await manager.waitForActiveTask()
         XCTAssertEqual(transport.downloadCount, 1)
@@ -2428,7 +2519,7 @@ final class AppUpdaterTests: XCTestCase {
             onBlockedByActiveSession: { blockedCount.value += 1 },
             terminateHandler: { terminateCount.value += 1 }
         )
-        manager.automaticallyInstallsUpdates = true
+        manager.updateMode = .autoInstall
 
         manager.checkForUpdatesInBackgroundIfDue(now: Date())
         await manager.waitForActiveTask()
@@ -2507,7 +2598,7 @@ final class AppUpdaterTests: XCTestCase {
             canTerminateNow: { true },
             canInstallSilentlyNow: { false }
         )
-        manager.automaticallyChecksForUpdates = false
+        manager.updateMode = .manual
 
         manager.checkForUpdates(userInitiated: true)
         await manager.waitForActiveTask()
@@ -3028,7 +3119,7 @@ final class AppUpdaterTests: XCTestCase {
             verifyHandler: { _, _, _, _ in },
             canInstallSilentlyNow: { false }
         )
-        validManager.automaticallyInstallsUpdates = true
+        validManager.updateMode = .autoInstall
         validManager.checkForUpdates(userInitiated: true)
         await validManager.waitForActiveTask()
         guard case .readyToInstall = validManager.state else {
@@ -3064,7 +3155,7 @@ final class AppUpdaterTests: XCTestCase {
             transport: tamperedTransport,
             canInstallSilentlyNow: { false }
         )
-        tamperedManager.automaticallyInstallsUpdates = true
+        tamperedManager.updateMode = .autoInstall
         tamperedManager.checkForUpdates(userInitiated: true)
         await tamperedManager.waitForActiveTask()
         guard case .failed(let tamperedMsg, _) = tamperedManager.state else {
@@ -3098,7 +3189,7 @@ final class AppUpdaterTests: XCTestCase {
             transport: missingSigTransport,
             canInstallSilentlyNow: { false }
         )
-        missingSigManager.automaticallyInstallsUpdates = true
+        missingSigManager.updateMode = .autoInstall
         missingSigManager.checkForUpdates(userInitiated: true)
         await missingSigManager.waitForActiveTask()
         guard case .failed(let missingSigMsg, _) = missingSigManager.state else {

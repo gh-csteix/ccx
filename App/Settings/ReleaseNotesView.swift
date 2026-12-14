@@ -80,7 +80,7 @@ struct ReleaseNotesView: View {
                         }
 
                         if model.entries.isEmpty {
-                            ReleaseNotesEmptyState()
+                            ReleaseNotesEmptyState(offline: updateManager.updateMode == .offline)
                         } else {
                             ForEach(Array(model.recentEntries)) { entry in
                                 ReleaseNoteCardView(
@@ -107,7 +107,7 @@ struct ReleaseNotesView: View {
 
                 Divider().opacity(0.6)
 
-                ReleaseNotesFooterBar(onClose: onClose)
+                ReleaseNotesFooterBar(offline: updateManager.updateMode == .offline, onClose: onClose)
             }
             .id(model.languageRevision)
         }
@@ -191,23 +191,26 @@ private struct ReleaseNotesHeaderBar: View {
 }
 
 private struct ReleaseNotesFooterBar: View {
+    let offline: Bool
     let onClose: () -> Void
     @State private var isHoveringLink = false
 
     var body: some View {
         HStack(spacing: 10) {
-            Button {
-                NSWorkspace.shared.open(AppUpdateURLPolicy.releasesIndexURL)
-            } label: {
-                Text(ReleaseNotesCopy.fullChangelogLink)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
-                    .underline(isHoveringLink)
-                    .lineLimit(1)
+            if !offline {
+                Button {
+                    NSWorkspace.shared.open(AppUpdateURLPolicy.releasesIndexURL)
+                } label: {
+                    Text(ReleaseNotesCopy.fullChangelogLink)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                        .underline(isHoveringLink)
+                        .lineLimit(1)
+                }
+                .buttonStyle(.plain)
+                .pointerStyle(.link)
+                .onHover { isHoveringLink = $0 }
             }
-            .buttonStyle(.plain)
-            .pointerStyle(.link)
-            .onHover { isHoveringLink = $0 }
 
             Spacer(minLength: 8)
 
@@ -671,6 +674,7 @@ private struct ReleaseNoteSectionsListView: View {
 }
 
 private struct ReleaseNotesEmptyState: View {
+    let offline: Bool
     var body: some View {
         VStack(spacing: 6) {
             Image(systemName: "doc.text")
@@ -679,9 +683,11 @@ private struct ReleaseNotesEmptyState: View {
             Text(ReleaseNotesCopy.emptyStateTitle)
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(.primary)
-            Text(ReleaseNotesCopy.emptyStateSubtitle)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+            if !offline {
+                Text(ReleaseNotesCopy.emptyStateSubtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 32)

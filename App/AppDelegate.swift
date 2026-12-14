@@ -42,18 +42,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var releaseNotesController: ReleaseNotesWindowController?
     private var hadClickThroughPins = false
     private var pendingLaunchTask: Task<Void, Never>?
-    private var scheduledUpdateCheckTask: Task<Void, Never>?
     private var ocrTask: Task<Void, Never>?
     private var ocrTaskID = UUID()
     var isRelaunching = false
     private let didBecomeActiveObserverLock = OSAllocatedUnfairLock<UncheckedSendableBox<NSObjectProtocol>?>(initialState: nil)
     private let teardownBag = TeardownBag()
 
-    override init() {
-        let clipboardStore = ClipboardStore(
+    override convenience init() {
+        self.init(clipboardStore: ClipboardStore(
             historyDirectoryURL: ClipboardStore.defaultHistoryDirectoryURL(),
             userDefaults: .standard
-        )
+        ))
+    }
+
+    init(clipboardStore: ClipboardStore) {
         self.clipboardStore = clipboardStore
         self.pinManager = PinManager(clipboardStore: clipboardStore)
         self.snipCoordinator = SnipCoordinator()
@@ -372,22 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             showOnboarding(startingAt: .ready, anchor: .centeredOnActiveScreen)
         }
 
-        scheduledUpdateCheckTask = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: .seconds(15))
-            } catch {
-                return
-            }
-            while !Task.isCancelled {
-                guard let self else { return }
-                self.updateManager.checkForUpdatesInBackgroundIfDue()
-                do {
-                    try await Task.sleep(for: .seconds(86_400))
-                } catch {
-                    return
-                }
-            }
-        }
+        updateManager.schedulesBackgroundChecks = true
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -443,8 +430,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         pendingLaunchTask?.cancel()
         pendingLaunchTask = nil
-        scheduledUpdateCheckTask?.cancel()
-        scheduledUpdateCheckTask = nil
+        updateManager.schedulesBackgroundChecks = false
         ocrTask?.cancel()
         ocrTask = nil
         teardownBag.drain()

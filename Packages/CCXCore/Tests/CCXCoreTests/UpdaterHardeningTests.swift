@@ -161,7 +161,7 @@ final class UpdaterHardeningTests: XCTestCase {
     }
 
     @MainActor
-    func testDefaultBackgroundCheckOnlySurfacesAvailableUntilExplicitInstallOrOptIn() async throws {
+    func testOptedInBackgroundCheckOnlySurfacesAvailableUntilExplicitInstallOrOptIn() async throws {
         let dir = try makeTempDirectory()
         let fakeInstalledApp = dir.appendingPathComponent("CCX.app", isDirectory: true)
         try FileManager.default.createDirectory(at: fakeInstalledApp, withIntermediateDirectories: true)
@@ -212,15 +212,21 @@ final class UpdaterHardeningTests: XCTestCase {
             terminateHandler: { terminateCount.value += 1 }
         )
 
+        XCTAssertEqual(manager.updateMode, .offline)
+        manager.checkForUpdatesInBackgroundIfDue()
+        manager.checkForUpdates(userInitiated: true)
+        await manager.waitForActiveTask()
+        XCTAssertEqual(transport.fetchCount, 0)
+        manager.updateMode = .autoCheck
         XCTAssertTrue(manager.automaticallyChecksForUpdates)
-        XCTAssertFalse(manager.automaticallyInstallsUpdates, "automaticallyInstallsUpdates must default to false")
+        XCTAssertFalse(manager.automaticallyInstallsUpdates)
 
         // Background check fetches ONLY release metadata; never downloads ZIP, extracts, or restarts on idle.
         manager.checkForUpdatesInBackgroundIfDue(now: Date())
         await manager.waitForActiveTask()
 
         guard case .available(let release) = manager.state else {
-            return XCTFail("Expected .available in default check-only mode, got \(manager.state)")
+            return XCTFail("Expected .available in check-only mode, got \(manager.state)")
         }
         XCTAssertEqual(release.version, AppSemanticVersion(major: 0, minor: 14, patch: 0))
         XCTAssertEqual(transport.fetchCount, 1)
@@ -236,8 +242,8 @@ final class UpdaterHardeningTests: XCTestCase {
         XCTAssertFalse(manager.applyPreparedUpdateOnQuitIfReady())
 
         // Opting into automaticallyInstallsUpdates persists and immediately pre-downloads from .available.
-        manager.automaticallyInstallsUpdates = true
-        XCTAssertTrue(defaults.bool(forKey: AppUpdateManager.autoInstallKey))
+        manager.updateMode = .autoInstall
+        XCTAssertEqual(defaults.string(forKey: AppUpdateManager.updateModeKey), AppUpdateMode.autoInstall.rawValue)
         await manager.waitForActiveTask()
         XCTAssertEqual(transport.downloadCount, 1)
         XCTAssertEqual(extractCount.value, 1)
@@ -299,7 +305,7 @@ final class UpdaterHardeningTests: XCTestCase {
             verifyHandler: { _, _, _, _ in },
             canInstallSilentlyNow: { false }
         )
-        manager1.automaticallyInstallsUpdates = true
+        manager1.updateMode = .autoInstall
         manager1.checkForUpdatesInBackgroundIfDue(now: Date())
         await manager1.waitForActiveTask()
 
@@ -335,6 +341,7 @@ final class UpdaterHardeningTests: XCTestCase {
             verifyHandler: { _, _, _, _ in },
             canTerminateNow: { true }
         )
+        manager2.updateMode = .manual
         manager2.checkForUpdates(userInitiated: true)
         await manager2.waitForActiveTask()
         manager2.installAvailableUpdate()

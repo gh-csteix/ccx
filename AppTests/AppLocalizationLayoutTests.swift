@@ -74,6 +74,8 @@ final class AppLocalizationLayoutTests: XCTestCase {
 
         for language in CCXLanguage.allCases {
             CCXL10n.withLanguageForTesting(language) {
+                XCTAssertEqual(SettingsUpdateMode.offline.localizedTitle, language == .en ? "Offline" : "离线")
+                XCTAssertEqual(ClipboardPinBadge.file.displayText, language == .en ? "File" : "文件")
                 // 1. Storage & Privacy disclosure header with live subtitle across all retention/privacy states.
                 for policy in SnipHistoryRetention.allCases {
                     for concealed in [false, true] {
@@ -255,10 +257,7 @@ final class AppLocalizationLayoutTests: XCTestCase {
                 }
 
                 for mode in SettingsUpdateMode.allCases {
-                    let subtitle = SettingsCopy.updatesIdleSubtitle(
-                        autoCheck: mode.automaticallyChecks,
-                        autoInstall: mode.automaticallyInstalls
-                    )
+                    let subtitle = mode.localizedIdleSubtitle
                     let textW = max(
                         measureWidth(SettingsCopy.updatesTitle, font: titleFont),
                         measureWidth(subtitle, font: subtitleFont)
