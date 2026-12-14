@@ -1,6 +1,51 @@
 {
   "entries": [
     {
+      "version": "0.13.7",
+      "date": "2026-12-14",
+      "summary": {
+        "en": "Offline by default and a smaller app",
+        "zhHans": "默认离线，应用体积更小"
+      },
+      "sections": [
+        {
+          "kind": "improved",
+          "items": [
+            {
+              "title": {
+                "en": "Smaller release build",
+                "zhHans": "精简正式版"
+              },
+              "detail": {
+                "en": "Removing test coverage counters makes the app smaller and avoids counting code execution during everyday use.",
+                "zhHans": "正式版移除了测试覆盖率计数器，减小了应用体积，日常使用时也省去了这部分计算。"
+              }
+            },
+            {
+              "title": {
+                "en": "Choose when to check for updates",
+                "zhHans": "自己决定何时检查更新"
+              },
+              "detail": {
+                "en": "Upgrading from 0.13.3 starts CCX offline. Choose Manual in Settings → Updates to check on demand. Checks now go directly to the current GitHub repository.",
+                "zhHans": "从 0.13.3 升级后默认离线。在设置中将更新方式改为“手动”，点击“检查”时才会连接新的 GitHub 仓库。"
+              }
+            },
+            {
+              "title": {
+                "en": "See what runs in the background",
+                "zhHans": "了解后台活动"
+              },
+              "detail": {
+                "en": "Expand Resource Usage in Settings to see memory and cache sizes, where CCX keeps recent snips and whether it checks for updates automatically.",
+                "zhHans": "在设置中展开“资源占用”，查看内存用量、缓存大小、最近截屏的保存方式，以及是否会自动检查更新。"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.13.6",
       "date": "2026-12-14",
       "summary": {

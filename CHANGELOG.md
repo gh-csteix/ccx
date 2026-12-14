@@ -4,10 +4,19 @@ Entries describe each version at the time of the change. See the [user guide](RE
 shortcuts and defaults, [security and privacy](SECURITY.md) for data handling and
 [ReleaseNotes.json](App/Resources/ReleaseNotes.json) for the bilingual notes bundled with CCX.
 
-## Unreleased
+## [0.13.7] - 2026-12-14
 
+This public release includes the changes from local test builds 0.13.4 through 0.13.6.
+When upgrading from 0.13.3, choose **Settings → Updates → Manual** to check for future updates on demand.
+
+### Improved
+
+- Release builds omit test coverage counters and strip local source and object paths before signing.
+  Coverage remains available in the host test run.
 - The Resource Usage guide now describes the selected history policy and update schedule.
-  It shows measured memory and cache sizes without implying live CPU or network readings.
+  It shows measured memory and cache sizes separately from the explanation of background activity.
+- When enabled, update checks and release links go directly to `gh-csteix/ccx`.
+  Links from the previous repository and redirects to the same repository ID still work.
 
 ## [0.13.6] - 2026-12-14
 
