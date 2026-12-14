@@ -8,6 +8,7 @@ public enum PinNextOutcome: Equatable, Sendable {
     case pinned
     case allAlreadyPinned
     case nothingAvailable
+    case originalUnavailable
 }
 
 /// Zero-decode status summary for the menu bar Pin quick-action tile.
@@ -77,6 +78,7 @@ public final class PinManager {
     /// Called when the user asks to instant-save a pin without a dialog (Shift+Cmd+S).
     public var onRequestQuickSavePNG: ((CGImage) -> Void)?
     /// Called after copying pin content to the clipboard with a short confirmation label.
+    public var onCopyFailed: (() -> Void)?
     public var onCopied: ((String) -> Void)?
     /// Called when the user triggers OCR ("Copy Text (OCR)") on an image pin.
     public var onRequestRecognizeText: ((CGImage) -> Void)?
@@ -180,7 +182,7 @@ public final class PinManager {
     private func attachHandlers(to panel: PinPanel) {
         panel.onClose = { [weak self] panel in self?.panelDidClose(panel) }
         panel.onCopy = { [weak self] panel in self?.copy(panel) }
-        panel.onCopyText = { [weak self] text in self?.clipboardStore.copyText(text) }
+        panel.onCopyText = { [weak self] text in self?.copyText(text) ?? false }
         panel.onSave = { [weak self] panel in self?.save(panel) }
         panel.onQuickSave = { [weak self] panel in self?.quickSave(panel) }
         panel.onDuplicate = { [weak self] panel in self?.duplicate(panel) }
@@ -240,9 +242,9 @@ public final class PinManager {
                 }
             }
 
-            func resolveContent() -> PinContent {
+            @MainActor func resolveContent(using store: ClipboardStore) -> PinContent? {
                 switch self {
-                case let .history(entry): .image(entry.image, scale: entry.scale)
+                case let .history(entry): store.historyImage(for: entry).map { .image($0, scale: entry.scale) }
                 case let .clipboard(content, _): content
                 }
             }
@@ -254,7 +256,8 @@ public final class PinManager {
         // or disk-backed PNG payloads unless an unpinned candidate is actually chosen.
         if !clipboardStore.hasClipboardChangedSinceLatestSnip {
             for candidate in historyCandidates where !isPinned(candidate.identity) {
-                if pin(content: candidate.resolveContent(), at: nil, contentIdentity: candidate.identity) {
+                guard let content = candidate.resolveContent(using: clipboardStore) else { return .originalUnavailable }
+                if pin(content: content, at: nil, contentIdentity: candidate.identity) {
                     return .pinned
                 }
             }
@@ -290,7 +293,8 @@ public final class PinManager {
         guard !candidates.isEmpty else { return .nothingAvailable }
 
         for candidate in candidates where !isPinned(candidate.identity) {
-            if pin(content: candidate.resolveContent(), at: nil, contentIdentity: candidate.identity) {
+            guard let content = candidate.resolveContent(using: clipboardStore) else { return .originalUnavailable }
+            if pin(content: content, at: nil, contentIdentity: candidate.identity) {
                 return .pinned
             }
         }
@@ -643,19 +647,26 @@ public final class PinManager {
         onPinsChanged?()
     }
 
+    private func copyText(_ text: String) -> Bool {
+        if clipboardStore.copyText(text) { return true }
+        onCopyFailed?()
+        return false
+    }
+
     private func copy(_ panel: PinPanel) {
         switch panel.content {
         case let .text(text):
-            clipboardStore.copyText(text)
+            guard copyText(text) else { return }
             onCopied?(CCXL10n.text("Copied to Clipboard", zh: "已拷贝到剪贴板"))
         case let .color(color):
-            clipboardStore.copyText(color.hexString)
+            guard copyText(color.hexString) else { return }
             onCopied?(CCXL10n.text("Copied \(color.hexString)", zh: "已拷贝 \(color.hexString)"))
         case .image:
-            if let image = panel.exportImage() {
-                clipboardStore.copyImage(image, scale: panel.exportScale)
-                onCopied?(CCXL10n.text("Copied to Clipboard", zh: "已拷贝到剪贴板"))
+            guard let image = panel.exportImage(), clipboardStore.copyImage(image, scale: panel.exportScale) else {
+                onCopyFailed?()
+                return
             }
+            onCopied?(CCXL10n.text("Copied to Clipboard", zh: "已拷贝到剪贴板"))
         }
     }
 
@@ -709,7 +720,7 @@ public final class PinManager {
     private func copyFormattedColor(_ panel: PinPanel, format: ColorFormat) {
         guard case let .color(sample) = panel.content else { return }
         let formatted = sample.formatted(as: format)
-        clipboardStore.copyText(formatted)
+        guard copyText(formatted) else { return }
         onCopied?(CCXL10n.text("Copied \(formatted)", zh: "已拷贝 \(formatted)"))
     }
 

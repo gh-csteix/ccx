@@ -52,6 +52,8 @@ extension AppDelegate {
         switch pinManager.pinNextAvailable() {
         case .pinned:
             break
+        case .originalUnavailable:
+            showCopyIssue(.unavailable)
         case .allAlreadyPinned:
             toast.show(CCXL10n.text("All Items Already Pinned", zh: "全部内容均已贴图"), symbolName: "checkmark.circle")
         case .nothingAvailable:
@@ -81,7 +83,7 @@ extension AppDelegate {
     }
 
     private func copyVersionInfo(_ version: String) {
-        clipboardStore.copyText(version)
+        guard clipboardStore.copyText(version) else { return showCopyIssue(.failed) }
         settingsController?.updateHasClearableHistory(hasClearableCCXHistory)
         toast.show(CCXL10n.text("Copied \(version)", zh: "已拷贝 \(version)"), symbolName: "doc.on.doc")
         menuBarController?.refresh()
@@ -552,26 +554,27 @@ extension AppDelegate: MenuBarControllerDelegate {
     }
 
     func menuBarRequestedPinHistoryEntry(_ entry: SnipHistoryEntry) {
-        guard clipboardStore.history.contains(where: { $0.id == entry.id }) else { return }
-        pinImageOrNotify(entry.image, scale: entry.scale, at: nil, contentIdentity: entry.pinIdentity)
+        guard let image = clipboardStore.historyImage(for: entry) else { return showCopyIssue(.unavailable) }
+        pinImageOrNotify(image, scale: entry.scale, at: nil, contentIdentity: entry.pinIdentity)
     }
 
     func menuBarRequestedCopyHistoryEntry(_ entry: SnipHistoryEntry) {
         guard clipboardStore.history.contains(where: { $0.id == entry.id }) else { return }
-        clipboardStore.copyHistoryEntry(entry)
+        let result = clipboardStore.copyHistoryEntry(entry)
+        guard result == .copied else { return showCopyIssue(result) }
         menuBarController?.refresh()
         settingsController?.updateHasClearableHistory(hasClearableCCXHistory)
         toast.show(CCXL10n.text("Copied to Clipboard", zh: "已拷贝到剪贴板"))
     }
 
     func menuBarRequestedSaveHistoryEntry(_ entry: SnipHistoryEntry) {
-        guard clipboardStore.history.contains(where: { $0.id == entry.id }) else { return }
-        fileSaveCoordinator.presentSavePanel(for: entry.image)
+        guard let image = clipboardStore.historyImage(for: entry) else { return showCopyIssue(.unavailable) }
+        fileSaveCoordinator.presentSavePanel(for: image)
     }
 
     func menuBarRequestedOCRHistoryEntry(_ entry: SnipHistoryEntry) {
-        guard clipboardStore.history.contains(where: { $0.id == entry.id }) else { return }
-        recognizeAndCopyText(from: entry.image)
+        guard let image = clipboardStore.historyImage(for: entry) else { return showCopyIssue(.unavailable) }
+        recognizeAndCopyText(from: image)
     }
 
     func menuBarRequestedClearHistory() {

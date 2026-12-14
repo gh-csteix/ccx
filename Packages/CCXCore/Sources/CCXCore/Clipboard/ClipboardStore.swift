@@ -214,6 +214,13 @@ public final class ClipboardStore {
     /// across both pasteboard writing and background history persistence.
     @discardableResult
     public func recordAndCopyImage(_ image: CGImage, scale: CGFloat, screenRect: CGRect) -> SnipHistoryEntry? {
+        recordAndCopyImageWithResult(image, scale: scale, screenRect: screenRect).entry
+    }
+
+    /// History can be disabled or full even when a pasteboard write succeeds.
+    public func recordAndCopyImageWithResult(
+        _ image: CGImage, scale: CGFloat, screenRect: CGRect
+    ) -> (entry: SnipHistoryEntry?, copied: Bool) {
         let png = Self.encode(image, type: .png, scale: scale)
         let entry = recordSnipInternal(
             image: image,
@@ -222,32 +229,18 @@ public final class ClipboardStore {
             preEncodedPNG: png,
             notifyHistoryChanged: false
         )
+        let copied: Bool
         if let png {
-            let fingerprint = entry?.fingerprint ?? ImageFingerprint(image: image)
-            cachedBadge = nil
-            pasteboard.writeLazyImage(png: png, concealed: concealFromClipboardManagers) {
-                Self.convertImageDataToTIFF(png, scale: scale)
-            }
-            let changeCount = pasteboard.changeCount
-            lastOwnedPasteboardChangeCount = changeCount
-            cachedBadge = (changeCount, .image)
-            cachedCopiedImageIdentity = (
-                changeCount,
-                .image(fingerprint, historyEntryID: entry?.id)
-            )
-            if entry != nil {
-                latestSnipPasteboardChangeCount = changeCount
-            }
+            let identity = entry?.pinIdentity ?? .image(ImageFingerprint(image: image))
+            copied = writePNG(png, scale: scale, identity: identity)
         } else {
-            copyImage(image, scale: scale, historyEntryID: entry?.id)
-            if entry != nil {
-                latestSnipPasteboardChangeCount = pasteboard.changeCount
-            }
+            copied = copyImage(image, scale: scale, historyEntryID: entry?.id)
         }
         if entry != nil {
+            if copied { latestSnipPasteboardChangeCount = pasteboard.changeCount }
             onHistoryChanged?()
         }
-        return entry
+        return (entry, copied)
     }
 
     /// Returns `true` when `image`'s row stride is substantially wider than its own pixel width,
@@ -368,7 +361,7 @@ public final class ClipboardStore {
                     totalBytes = actualOverflow ? Int.max : next
                 } else {
                     hadDiskBackedEntries = true
-                    let resolvedImage = entry.image
+                    guard let resolvedImage = entry.image else { continue }
                     let inMemoryEntry = SnipHistoryEntry(
                         id: entry.id,
                         timestamp: entry.timestamp,
@@ -416,6 +409,25 @@ public final class ClipboardStore {
                 onPersistedToDisk: onPersistedToDisk
             )
         }
+    }
+
+    /// Resolve the current entry by ID so stale popover snapshots cannot bypass retention.
+    public func historyImage(for entry: SnipHistoryEntry) -> CGImage? {
+        guard let current = history.first(where: { $0.id == entry.id }) else { return nil }
+        guard let image = current.image else {
+            removeUnavailableEntry(current)
+            return nil
+        }
+        return image
+    }
+
+    internal func removeUnavailableEntry(_ entry: SnipHistoryEntry) {
+        guard let index = history.firstIndex(where: { $0.id == entry.id }) else { return }
+        history.remove(at: index)
+        if index == 0 { latestSnipPasteboardChangeCount = nil }
+        syncExpirationTimer()
+        if shouldPersistHistoryToDisk { diskStore?.saveManifestOnly(currentManifest()) }
+        onHistoryChanged?()
     }
 
     public func clearHistory() {

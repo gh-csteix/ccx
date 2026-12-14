@@ -17,7 +17,7 @@ public final class PinPanel: NSPanel, NSWindowDelegate {
 
     var onClose: ((PinPanel) -> Void)?
     var onCopy: ((PinPanel) -> Void)?
-    var onCopyText: ((String) -> Void)?
+    var onCopyText: ((String) -> Bool)?
     var onSave: ((PinPanel) -> Void)?
     var onQuickSave: ((PinPanel) -> Void)?
     var onDuplicate: ((PinPanel) -> Void)?

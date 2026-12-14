@@ -199,7 +199,7 @@ extension PinPanel {
         guard range.location + range.length <= nsText.length else { return }
         let selected = nsText.substring(with: range)
         if let onCopyText {
-            onCopyText(selected)
+            guard onCopyText(selected) else { return }
         } else {
             textView.copy(nil)
         }

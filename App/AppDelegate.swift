@@ -196,6 +196,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pinManager.onRequestQuickSavePNG = { [weak self] image in
             self?.fileSaveCoordinator.quickSavePNG(image)
         }
+        pinManager.onCopyFailed = { [weak self] in self?.showCopyIssue(.failed) }
         pinManager.onCopied = { [weak self] message in
             self?.toast.show(message)
         }
@@ -632,7 +633,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let identity = entry?.pinIdentity ?? .image(ImageFingerprint(image: result.image))
             pinImageOrNotify(result.image, scale: result.scale, at: result.screenRect, contentIdentity: identity)
         case .copy(let result):
-            clipboardStore.recordAndCopyImage(result.image, scale: result.scale, screenRect: result.screenRect)
+            guard clipboardStore.recordAndCopyImageWithResult(
+                result.image, scale: result.scale, screenRect: result.screenRect
+            ).copied else { return showCopyIssue(.failed) }
             toast.show(CCXL10n.text("Copied to Clipboard", zh: "已拷贝到剪贴板"))
         case .save(let result):
             record(result)
@@ -659,7 +662,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         case .copiedColor(let sample, let format):
             let text = sample.formatted(as: format)
-            clipboardStore.copyText(text)
+            guard clipboardStore.copyText(text) else { return showCopyIssue(.failed) }
             settingsController?.updateHasClearableHistory(hasClearableCCXHistory)
             toast.show(CCXL10n.text("Copied \(text)", zh: "已拷贝 \(text)"), symbolName: "eyedropper")
         case .permissionDenied:
@@ -696,6 +699,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ocrTask?.cancel()
         let taskID = UUID()
         ocrTaskID = taskID
+        let revision = clipboardStore.clipboardRevision
         let ocrToken = activityArbiter.begin(.ocrTask)
         ocrTask = Task { @MainActor [weak self] in
             let progressTask = Task { @MainActor [weak self] in
@@ -719,7 +723,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if result.text.isEmpty {
                     self.toast.show(CCXL10n.text("No Text Found", zh: "未识别到文字"), symbolName: "exclamationmark.circle")
                 } else {
-                    self.clipboardStore.copyText(result.text)
+                    let outcome = self.clipboardStore.copyText(result.text, ifUnchangedSince: revision)
+                    guard outcome == .copied else { return self.showCopyIssue(outcome) }
                     self.settingsController?.updateHasClearableHistory(self.hasClearableCCXHistory)
                     let symbolName = result.kind == .qrCode ? "qrcode.viewfinder" : "text.viewfinder"
                     self.toast.show(Self.ocrCopiedToastMessage(for: result), symbolName: symbolName)

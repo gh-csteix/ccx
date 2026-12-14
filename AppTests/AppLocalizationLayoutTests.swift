@@ -22,6 +22,19 @@ final class AppLocalizationLayoutTests: XCTestCase {
         return ceil(NSAttributedString(string: text, attributes: [.font: font]).size().width)
     }
 
+    func testClipboardNoticesFollowLanguageSwitchAndStayCompact() {
+        let font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        for result in [ClipboardStore.CopyResult.changed, .failed, .unavailable, .copied] {
+            CCXL10n.setLanguageOverrideForTesting(.en)
+            let english = result.message
+            CCXL10n.setLanguageOverrideForTesting(.zhHans)
+            let chinese = result.message
+            XCTAssertNotEqual(english, chinese)
+            XCTAssertLessThan(measureWidth(english, font: font), 260)
+            XCTAssertLessThan(measureWidth(chinese, font: font), 260)
+        }
+    }
+
     private func findFirstSubview<T: NSView>(
         ofType type: T.Type,
         in view: NSView,

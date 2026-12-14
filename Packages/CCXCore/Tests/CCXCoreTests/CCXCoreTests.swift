@@ -954,6 +954,70 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertEqual(st.st_mode & S_IFMT, S_IFLNK)
     }
 
+    func testHistoryNeverExportsMissingTruncatedOrWrongSizeOriginals() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ccx-original-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let pb = InMemoryClipboardPasteboard()
+        let store = ClipboardStore(pasteboard: pb, historyDirectoryURL: dir)
+        let image = makeTestImage(width: 200, height: 900) { _, _ in (55, 80, 90, 255) }
+        pb.writeString("External content")
+        for scenario in 0..<3 {
+            let entry = try XCTUnwrap(store.recordSnip(image: image, scale: 1, screenRect: .zero))
+            store.flushPendingPersistence()
+            try await waitUntil { store.history.first?.hasInMemoryFullImage == false }
+            let disk = try XCTUnwrap(store.history.first)
+            let url = try XCTUnwrap(disk.backingFileURL)
+            switch scenario {
+            case 0: try FileManager.default.removeItem(at: url)
+            case 1: try Data(ClipboardStore.pngSignature).write(to: url)
+            default: try XCTUnwrap(ClipboardStore.encodePNG(entry.thumbnail)).write(to: url)
+            }
+            XCTAssertNil(disk.image)
+            XCTAssertEqual(store.copyHistoryEntry(entry), .unavailable)
+            XCTAssertNil(store.historyImage(for: entry))
+            XCTAssertEqual(pb.string(), "External content")
+            XCTAssertTrue(store.history.isEmpty)
+            store.flushPendingPersistence()
+        }
+    }
+
+    func testOCRRevisionPreservesNewExternalOrPrivateClipboardWrites() {
+        let pb = InMemoryClipboardPasteboard()
+        let store = ClipboardStore(pasteboard: pb)
+        let revision = store.clipboardRevision
+        pb.writeString("Newer", concealed: true)
+        XCTAssertEqual(store.copyText("Old OCR", ifUnchangedSince: revision), .changed)
+        XCTAssertEqual(pb.string(), "Newer")
+        XCTAssertFalse(store.ownsCurrentPasteboardContent)
+        XCTAssertEqual(store.copyText("Current OCR", ifUnchangedSince: store.clipboardRevision), .copied)
+        XCTAssertEqual(pb.string(), "Current OCR")
+        XCTAssertTrue(store.ownsCurrentPasteboardContent)
+    }
+
+    func testRejectedWritesDoNotClaimOwnershipOrReportSuccess() throws {
+        final class RejectingPasteboard: ClipboardPasteboard {
+            var changeCount = 0
+            func clearContents() {}
+            func writeData(_ items: [(NSPasteboard.PasteboardType, Data)]) -> Bool { false }
+            func writeString(_ string: String) -> Bool { false }
+            func hasImageData() -> Bool { false }
+            func data(forType type: NSPasteboard.PasteboardType) -> Data? { nil }
+            func string() -> String? { nil }
+            func readImageFileURLs() -> [URL] { [] }
+        }
+        let store = ClipboardStore(pasteboard: RejectingPasteboard())
+        let image = makeTestImage(width: 12, height: 8) { _, _ in (0, 0, 0, 255) }
+        let result = store.recordAndCopyImageWithResult(image, scale: 1, screenRect: .zero)
+        XCTAssertFalse(result.copied)
+        XCTAssertEqual(store.copyHistoryEntry(try XCTUnwrap(result.entry)), .failed)
+        XCTAssertFalse(store.copyText("Text"))
+        XCTAssertFalse(store.copyFileURL(FileManager.default.temporaryDirectory))
+        XCTAssertFalse(store.ownsCurrentPasteboardContent)
+        XCTAssertNil(store.cachedCopiedImageIdentity)
+        XCTAssertNil(store.cachedBadge)
+        XCTAssertEqual(store.history.count, 1)
+    }
+
     func testRecordAndCopyImageEncodesOnceCompactsHistoryAndMatchesIdentity() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ccx-record-copy-\(UUID().uuidString)", isDirectory: true)
@@ -972,7 +1036,7 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertEqual(store.history.first?.id, entry.id)
         XCTAssertEqual(store.cachedClipboardIdentityIfKnown(), entry.pinIdentity)
         XCTAssertNotNil(pb.data(forType: .png))
-        XCTAssertEqual(CCXColorSample.samplePixel(from: entry.image, pixelX: 2, pixelY: 2)?.red, 240)
+        XCTAssertEqual(CCXColorSample.samplePixel(from: try XCTUnwrap(entry.image), pixelX: 2, pixelY: 2)?.red, 240)
         XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent("\(entry.id.uuidString).png").path))
 
         // Non-copy recordSnip compacts its in-memory entry cleanly after background PNG save and notifies listeners.
@@ -985,9 +1049,9 @@ final class ClipboardStoreTests: XCTestCase {
         try await waitUntil { changeNotifications >= 2 }
         let stored2 = try XCTUnwrap(store.history.first(where: { $0.id == entry2.id }))
         XCTAssertTrue(stored2.image !== entry2.image, "Expected compacted CGImage instance to replace raw bitmap")
-        XCTAssertEqual(stored2.image.width, 16)
-        XCTAssertEqual(stored2.image.height, 12)
-        XCTAssertEqual(CCXColorSample.samplePixel(from: stored2.image, pixelX: 4, pixelY: 4)?.green, 220)
+        XCTAssertEqual(stored2.image?.width, 16)
+        XCTAssertEqual(stored2.image?.height, 12)
+        XCTAssertEqual(CCXColorSample.samplePixel(from: try XCTUnwrap(stored2.image), pixelX: 4, pixelY: 4)?.green, 220)
     }
 
     func testWritePNGDataExclusivelyPreventsConcurrentOverwritesAndSymlinkClobber() async throws {
@@ -1034,8 +1098,10 @@ final class ClipboardStoreTests: XCTestCase {
             private var storedString: String?
 
             func clearContents() { storedString = nil; changeCount += 1 }
-            func writeData(_ items: [(NSPasteboard.PasteboardType, Data)]) { storedString = nil; changeCount += 1 }
-            func writeString(_ string: String) { storedString = string; changeCount += 1 }
+            @discardableResult
+            func writeData(_ items: [(NSPasteboard.PasteboardType, Data)]) -> Bool { storedString = nil; changeCount += 1; return true }
+            @discardableResult
+            func writeString(_ string: String) -> Bool { storedString = string; changeCount += 1; return true }
             func hasImageData() -> Bool { false }
             func data(forType type: NSPasteboard.PasteboardType) -> Data? { nil }
             func string() -> String? { stringReadCount += 1; return storedString }
@@ -1190,7 +1256,7 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertEqual(store2.history[0].pixelWidth, 32)
         XCTAssertEqual(store2.history[0].pixelHeight, 20)
         XCTAssertTrue(store2.history[0].fingerprint.matches(second.fingerprint))
-        XCTAssertEqual(CCXColorSample.samplePixel(from: store2.history[0].image, pixelX: 4, pixelY: 4)?.blue, 230)
+        XCTAssertEqual(CCXColorSample.samplePixel(from: try XCTUnwrap(store2.history[0].image), pixelX: 4, pixelY: 4)?.blue, 230)
 
         // 24-hour retention expires entries older than 24h while preserving recent ones on restart.
         let staleID = first.id
@@ -1410,23 +1476,29 @@ final class ClipboardStoreTests: XCTestCase {
             private var storedPNG: Data?
 
             func clearContents() { storedPNG = nil; changeCount += 1 }
-            func writeData(_ items: [(NSPasteboard.PasteboardType, Data)]) {
+            @discardableResult
+            func writeData(_ items: [(NSPasteboard.PasteboardType, Data)]) -> Bool {
                 writeDataCalls += 1
                 storedPNG = items.first(where: { $0.0 == .png })?.1
                 changeCount += 1
+                return true
             }
-            func writeLazyImage(png: Data, tiffProvider: @escaping @Sendable () -> Data?) {
+            @discardableResult
+            func writeLazyImage(png: Data, tiffProvider: @escaping @Sendable () -> Data?) -> Bool {
                 writeLazyImage(png: png, concealed: false, tiffProvider: tiffProvider)
             }
-            func writeLazyImage(png: Data, concealed: Bool, tiffProvider: @escaping @Sendable () -> Data?) {
+            @discardableResult
+            func writeLazyImage(png: Data, concealed: Bool, tiffProvider: @escaping @Sendable () -> Data?) -> Bool {
                 lastLazyPNG = png
                 lastConcealed = concealed
                 storedPNG = png
                 changeCount += 1
                 // Intentionally do NOT invoke tiffProvider so we assert lazy, zero-decode MainActor behavior.
                 _ = tiffProvider
+                return true
             }
-            func writeString(_ string: String) { changeCount += 1 }
+            @discardableResult
+            func writeString(_ string: String) -> Bool { changeCount += 1; return true }
             func hasImageData() -> Bool { storedPNG != nil }
             func data(forType type: NSPasteboard.PasteboardType) -> Data? { type == .png ? storedPNG : nil }
             func string() -> String? { nil }
@@ -1571,8 +1643,8 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertEqual(ramStore.history.map(\.id), [e2.id, e1.id])
         XCTAssertTrue(ramStore.history.allSatisfy(\.hasInMemoryFullImageForTesting))
         XCTAssertTrue(ramStore.history.allSatisfy { $0.backingFileURL == nil })
-        XCTAssertEqual(CCXColorSample.samplePixel(from: ramStore.history[0].image, pixelX: 4, pixelY: 4)?.green, 210)
-        XCTAssertEqual(CCXColorSample.samplePixel(from: ramStore.history[1].image, pixelX: 4, pixelY: 4)?.red, 220)
+        XCTAssertEqual(CCXColorSample.samplePixel(from: try XCTUnwrap(ramStore.history[0].image), pixelX: 4, pixelY: 4)?.green, 210)
+        XCTAssertEqual(CCXColorSample.samplePixel(from: try XCTUnwrap(ramStore.history[1].image), pixelX: 4, pixelY: 4)?.red, 220)
         XCTAssertFalse(FileManager.default.fileExists(atPath: dir.path), ".clearOnQuit must never create or write to RecentSnips")
 
         // 2. RAM memory cap is enforced while strictly in-memory under .clearOnQuit.
@@ -1619,8 +1691,8 @@ final class ClipboardStoreTests: XCTestCase {
         XCTAssertEqual(diskStore.history.map(\.id), [persisted2.id, persisted1.id])
         XCTAssertTrue(diskStore.history.allSatisfy(\.hasInMemoryFullImageForTesting))
         XCTAssertTrue(diskStore.history.allSatisfy { $0.backingFileURL == nil })
-        XCTAssertEqual(CCXColorSample.samplePixel(from: diskStore.history[0].image, pixelX: 4, pixelY: 4)?.green, 210)
-        XCTAssertEqual(CCXColorSample.samplePixel(from: diskStore.history[1].image, pixelX: 4, pixelY: 4)?.red, 220)
+        XCTAssertEqual(CCXColorSample.samplePixel(from: try XCTUnwrap(diskStore.history[0].image), pixelX: 4, pixelY: 4)?.green, 210)
+        XCTAssertEqual(CCXColorSample.samplePixel(from: try XCTUnwrap(diskStore.history[1].image), pixelX: 4, pixelY: 4)?.red, 220)
         XCTAssertTrue(
             try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty,
             "Switching into .clearOnQuit must immediately purge all files in RecentSnips"
@@ -1859,27 +1931,27 @@ final class ClipboardStoreTests: XCTestCase {
         }
 
         // 3. SystemClipboardPasteboard item factories tag text, lazy image, and EVERY multi-file URL item.
-        let concealedTextItem = SystemClipboardPasteboard.makeStringPasteboardItem("secret", concealed: true)
+        let concealedTextItem = try XCTUnwrap(SystemClipboardPasteboard.makeStringPasteboardItem("secret", concealed: true))
         XCTAssertEqual(concealedTextItem.string(forType: .string), "secret")
         XCTAssertEqual(concealedTextItem.data(forType: ClipboardStore.transientPasteboardType), Data())
         XCTAssertEqual(concealedTextItem.data(forType: ClipboardStore.concealedPasteboardType), Data())
 
-        let visibleTextItem = SystemClipboardPasteboard.makeStringPasteboardItem("public", concealed: false)
+        let visibleTextItem = try XCTUnwrap(SystemClipboardPasteboard.makeStringPasteboardItem("public", concealed: false))
         XCTAssertNil(visibleTextItem.data(forType: ClipboardStore.transientPasteboardType))
         XCTAssertNil(visibleTextItem.data(forType: ClipboardStore.concealedPasteboardType))
 
         let lazyProvider = LazyTIFFDataProvider { tiff }
-        let concealedImageItem = SystemClipboardPasteboard.makeLazyImagePasteboardItem(
+        let concealedImageItem = try XCTUnwrap(SystemClipboardPasteboard.makeLazyImagePasteboardItem(
             png: png,
             concealed: true,
             provider: lazyProvider
-        )
+        ))
         XCTAssertEqual(concealedImageItem.data(forType: .png), png)
         XCTAssertTrue(concealedImageItem.types.contains(.tiff))
         XCTAssertEqual(concealedImageItem.data(forType: ClipboardStore.transientPasteboardType), Data())
         XCTAssertEqual(concealedImageItem.data(forType: ClipboardStore.concealedPasteboardType), Data())
 
-        let concealedFileItems = SystemClipboardPasteboard.makeFileURLPasteboardItems(urls, concealed: true)
+        let concealedFileItems = try XCTUnwrap(SystemClipboardPasteboard.makeFileURLPasteboardItems(urls, concealed: true))
         XCTAssertEqual(concealedFileItems.count, 3)
         for (index, item) in concealedFileItems.enumerated() {
             XCTAssertEqual(item.string(forType: .fileURL), urls[index].absoluteString)

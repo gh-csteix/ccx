@@ -67,44 +67,38 @@ internal final class SystemClipboardPasteboard: ClipboardPasteboard {
         activeDataProvider = nil
     }
 
-    internal static func applyConcealmentMarkers(to item: NSPasteboardItem) {
-        for marker in ClipboardStore.concealmentPasteboardTypes {
-            item.setData(Data(), forType: marker)
-        }
+    private static func applyConcealmentMarkers(to item: NSPasteboardItem) -> Bool {
+        ClipboardStore.concealmentPasteboardTypes.allSatisfy { item.setData(Data(), forType: $0) }
     }
 
     internal static func makeLazyImagePasteboardItem(
         png: Data,
         concealed: Bool,
         provider: LazyTIFFDataProvider
-    ) -> NSPasteboardItem {
+    ) -> NSPasteboardItem? {
         let item = NSPasteboardItem()
-        item.setData(png, forType: .png)
-        if concealed {
-            applyConcealmentMarkers(to: item)
-        }
-        item.setDataProvider(provider, forTypes: [.tiff])
+        guard item.setData(png, forType: .png),
+              !concealed || applyConcealmentMarkers(to: item),
+              item.setDataProvider(provider, forTypes: [.tiff]) else { return nil }
         return item
     }
 
-    internal static func makeStringPasteboardItem(_ string: String, concealed: Bool) -> NSPasteboardItem {
+    internal static func makeStringPasteboardItem(_ string: String, concealed: Bool) -> NSPasteboardItem? {
         let item = NSPasteboardItem()
-        item.setString(string, forType: .string)
-        if concealed {
-            applyConcealmentMarkers(to: item)
-        }
+        guard item.setString(string, forType: .string),
+              !concealed || applyConcealmentMarkers(to: item) else { return nil }
         return item
     }
 
-    internal static func makeFileURLPasteboardItems(_ urls: [URL], concealed: Bool) -> [NSPasteboardItem] {
-        urls.map { url in
+    internal static func makeFileURLPasteboardItems(_ urls: [URL], concealed: Bool) -> [NSPasteboardItem]? {
+        var items: [NSPasteboardItem] = []
+        for url in urls {
             let item = NSPasteboardItem()
-            item.setString(url.absoluteString, forType: .fileURL)
-            if concealed {
-                applyConcealmentMarkers(to: item)
-            }
-            return item
+            guard item.setString(url.absoluteString, forType: .fileURL),
+                  !concealed || applyConcealmentMarkers(to: item) else { return nil }
+            items.append(item)
         }
+        return items
     }
 
     func clearContents() {
@@ -112,57 +106,61 @@ internal final class SystemClipboardPasteboard: ClipboardPasteboard {
         pasteboard.clearContents()
     }
 
-    func writeData(_ items: [(NSPasteboard.PasteboardType, Data)]) {
-        releaseActiveProvider()
+    @discardableResult
+    func writeData(_ items: [(NSPasteboard.PasteboardType, Data)]) -> Bool {
         let item = NSPasteboardItem()
         for (type, data) in items {
-            item.setData(data, forType: type)
+            guard item.setData(data, forType: type) else { return false }
         }
-        pasteboard.clearContents()
-        pasteboard.writeObjects([item])
+        clearContents()
+        return pasteboard.writeObjects([item])
     }
 
-    func writeLazyImage(png: Data, tiffProvider: @escaping @Sendable () -> Data?) {
+    @discardableResult
+    func writeLazyImage(png: Data, tiffProvider: @escaping @Sendable () -> Data?) -> Bool {
         writeLazyImage(png: png, concealed: false, tiffProvider: tiffProvider)
     }
 
-    func writeLazyImage(png: Data, concealed: Bool, tiffProvider: @escaping @Sendable () -> Data?) {
-        releaseActiveProvider()
+    @discardableResult
+    func writeLazyImage(png: Data, concealed: Bool, tiffProvider: @escaping @Sendable () -> Data?) -> Bool {
         let provider = LazyTIFFDataProvider(tiffProvider)
+        guard let item = Self.makeLazyImagePasteboardItem(png: png, concealed: concealed, provider: provider) else { return false }
+        clearContents()
         activeDataProvider = provider
-        let item = Self.makeLazyImagePasteboardItem(png: png, concealed: concealed, provider: provider)
-        pasteboard.clearContents()
-        pasteboard.writeObjects([item])
+        guard pasteboard.writeObjects([item]) else {
+            releaseActiveProvider()
+            return false
+        }
+        return true
     }
 
-    func writeString(_ string: String) {
+    @discardableResult
+    func writeString(_ string: String) -> Bool {
         writeString(string, concealed: false)
     }
 
-    func writeString(_ string: String, concealed: Bool) {
-        releaseActiveProvider()
-        pasteboard.clearContents()
-        if concealed {
-            let item = Self.makeStringPasteboardItem(string, concealed: true)
-            pasteboard.writeObjects([item])
-        } else {
-            pasteboard.setString(string, forType: .string)
-        }
+    @discardableResult
+    func writeString(_ string: String, concealed: Bool) -> Bool {
+        guard let item = Self.makeStringPasteboardItem(string, concealed: concealed) else { return false }
+        clearContents()
+        return pasteboard.writeObjects([item])
     }
 
-    func writeFileURLs(_ urls: [URL]) {
+    @discardableResult
+    func writeFileURLs(_ urls: [URL]) -> Bool {
         writeFileURLs(urls, concealed: false)
     }
 
-    func writeFileURLs(_ urls: [URL], concealed: Bool) {
-        releaseActiveProvider()
-        pasteboard.clearContents()
-        guard concealed, !urls.isEmpty else {
-            pasteboard.writeObjects(urls.map { $0 as NSURL })
-            return
+    @discardableResult
+    func writeFileURLs(_ urls: [URL], concealed: Bool) -> Bool {
+        guard !urls.isEmpty else { return false }
+        if !concealed {
+            clearContents()
+            return pasteboard.writeObjects(urls.map { $0 as NSURL })
         }
-        let items = Self.makeFileURLPasteboardItems(urls, concealed: true)
-        pasteboard.writeObjects(items)
+        guard let items = Self.makeFileURLPasteboardItems(urls, concealed: true) else { return false }
+        clearContents()
+        return pasteboard.writeObjects(items)
     }
 
     func hasImageData() -> Bool {
@@ -356,7 +354,8 @@ public final class InMemoryClipboardPasteboard: ClipboardPasteboard {
         changeCount += 1
     }
 
-    public func writeData(_ items: [(NSPasteboard.PasteboardType, Data)]) {
+    @discardableResult
+    public func writeData(_ items: [(NSPasteboard.PasteboardType, Data)]) -> Bool {
         dataByType.removeAll()
         text = nil
         storedImageFileURLs = []
@@ -368,13 +367,16 @@ public final class InMemoryClipboardPasteboard: ClipboardPasteboard {
         }
         writtenItemsForTesting = itemMap.isEmpty ? [] : [itemMap]
         changeCount += 1
+        return true
     }
 
-    public func writeString(_ string: String) {
+    @discardableResult
+    public func writeString(_ string: String) -> Bool {
         writeString(string, concealed: false)
     }
 
-    public func writeString(_ string: String, concealed: Bool) {
+    @discardableResult
+    public func writeString(_ string: String, concealed: Bool) -> Bool {
         dataByType.removeAll()
         storedImageFileURLs = []
         storedAllFileURLs = []
@@ -388,13 +390,16 @@ public final class InMemoryClipboardPasteboard: ClipboardPasteboard {
         }
         writtenItemsForTesting = [itemMap]
         changeCount += 1
+        return true
     }
 
-    public func writeFileURLs(_ urls: [URL]) {
+    @discardableResult
+    public func writeFileURLs(_ urls: [URL]) -> Bool {
         writeFileURLs(urls, concealed: false)
     }
 
-    public func writeFileURLs(_ urls: [URL], concealed: Bool) {
+    @discardableResult
+    public func writeFileURLs(_ urls: [URL], concealed: Bool) -> Bool {
         dataByType.removeAll()
         text = nil
         storedAllFileURLs = urls
@@ -416,6 +421,7 @@ public final class InMemoryClipboardPasteboard: ClipboardPasteboard {
             return itemMap
         }
         changeCount += 1
+        return true
     }
 
     private static let imageExtensions: Set<String> = [
@@ -516,30 +522,22 @@ extension ClipboardStore {
         }
     }
 
-    /// Copies a history entry directly from its persisted PNG bytes without decoding or
-    /// re-encoding on the main actor when a valid backing file exists; falls back to `copyImage`.
-    public func copyHistoryEntry(_ entry: SnipHistoryEntry) {
-        let currentEntry = history.first(where: { $0.id == entry.id }) ?? entry
-        if let backingFileURL = currentEntry.backingFileURL ?? entry.backingFileURL,
-           let png = SnipHistoryDiskStore.readPrivateRegularFile(at: backingFileURL, maxBytes: Self.maxDecodeFileBytes),
-           png.count >= Self.pngSignature.count,
-           png.starts(with: Self.pngSignature)
-        {
-            let scale = currentEntry.scale
-            cachedBadge = nil
-            pasteboard.writeLazyImage(png: png, concealed: concealFromClipboardManagers) {
-                Self.convertImageDataToTIFF(png, scale: scale)
-            }
-            let changeCount = pasteboard.changeCount
-            lastOwnedPasteboardChangeCount = changeCount
-            cachedBadge = (changeCount, .image)
-            cachedCopiedImageIdentity = (
-                changeCount,
-                .image(currentEntry.fingerprint, historyEntryID: currentEntry.id)
-            )
-            return
+    public enum CopyResult: Equatable, Sendable {
+        case copied, changed, unavailable, failed
+    }
+
+    /// Reuse the stored PNG. A preview is never an exportable substitute.
+    @discardableResult
+    public func copyHistoryEntry(_ entry: SnipHistoryEntry) -> CopyResult {
+        guard let current = history.first(where: { $0.id == entry.id }) else { return .unavailable }
+        if let png = current.originalPNG() {
+            return writePNG(png, scale: current.scale, identity: current.pinIdentity) ? .copied : .failed
         }
-        copyImage(currentEntry.image, scale: currentEntry.scale, historyEntryID: currentEntry.id)
+        guard current.hasInMemoryFullImage, let image = current.image else {
+            removeUnavailableEntry(current)
+            return .unavailable
+        }
+        return copyImage(image, scale: current.scale, historyEntryID: current.id) ? .copied : .failed
     }
 
     internal nonisolated static func fallbackTIFFPasteboardItems(
@@ -557,45 +555,51 @@ extension ClipboardStore {
 
     /// Writes PNG immediately and registers a lazy LZW-compressed TIFF provider (only
     /// encoded if a receiving app explicitly requests TIFF).
-    public func copyImage(_ image: CGImage, scale: CGFloat, historyEntryID: UUID? = nil) {
+    @discardableResult
+    public func copyImage(_ image: CGImage, scale: CGFloat, historyEntryID: UUID? = nil) -> Bool {
         let fingerprint = historyEntryID
             .flatMap { id in history.first(where: { $0.id == id })?.fingerprint }
             ?? ImageFingerprint(image: image)
-        if let png = Self.encode(image, type: .png, scale: scale) {
-            cachedBadge = nil
-            // Capture the already-encoded PNG bytes rather than the uncompressed CGImage
-            // so CCX releases the full bitmap immediately while idle.
-            pasteboard.writeLazyImage(png: png, concealed: concealFromClipboardManagers) {
-                Self.convertImageDataToTIFF(png, scale: scale)
-            }
-        } else if let tiff = Self.encode(image, type: .tiff, scale: scale) {
-            cachedBadge = nil
-            pasteboard.writeData(Self.fallbackTIFFPasteboardItems(tiff: tiff, concealed: concealFromClipboardManagers))
-        } else {
-            // Do not wipe the user's existing clipboard if image encoding fails.
-            return
+        let identity = PinContentIdentity.image(fingerprint, historyEntryID: historyEntryID)
+        if let png = Self.encodePNG(image, scale: scale) {
+            return writePNG(png, scale: scale, identity: identity)
         }
-        let changeCount = pasteboard.changeCount
-        lastOwnedPasteboardChangeCount = changeCount
-        cachedBadge = (changeCount, .image)
-        cachedCopiedImageIdentity = (
-            changeCount,
-            .image(fingerprint, historyEntryID: historyEntryID)
-        )
+        guard let tiff = Self.encode(image, type: .tiff, scale: scale) else { return false }
+        let items = Self.fallbackTIFFPasteboardItems(tiff: tiff, concealed: concealFromClipboardManagers)
+        return finishWrite(pasteboard.writeData(items), image: identity)
     }
 
-    public func copyText(_ text: String) {
-        cachedBadge = nil
-        cachedCopiedImageIdentity = nil
-        pasteboard.writeString(text, concealed: concealFromClipboardManagers)
-        lastOwnedPasteboardChangeCount = pasteboard.changeCount
+    internal func writePNG(_ png: Data, scale: CGFloat, identity: PinContentIdentity) -> Bool {
+        let success = pasteboard.writeLazyImage(png: png, concealed: concealFromClipboardManagers) {
+            Self.convertImageDataToTIFF(png, scale: scale)
+        }
+        return finishWrite(success, image: identity)
     }
 
-    public func copyFileURL(_ url: URL) {
-        cachedBadge = nil
-        cachedCopiedImageIdentity = nil
-        pasteboard.writeFileURLs([url], concealed: concealFromClipboardManagers)
-        lastOwnedPasteboardChangeCount = pasteboard.changeCount
+    private func finishWrite(_ success: Bool, image: PinContentIdentity? = nil) -> Bool {
+        let count = pasteboard.changeCount
+        lastOwnedPasteboardChangeCount = success ? count : nil
+        cachedBadge = success && image != nil ? (count, .image) : nil
+        cachedCopiedImageIdentity = success ? image.map { (count, $0) } : nil
+        return success
+    }
+
+    /// Capture before suspending for OCR or a file export.
+    public var clipboardRevision: Int { pasteboard.changeCount }
+
+    public func copyText(_ text: String, ifUnchangedSince revision: Int) -> CopyResult {
+        guard clipboardRevision == revision else { return .changed }
+        return copyText(text) ? .copied : .failed
+    }
+
+    @discardableResult
+    public func copyText(_ text: String) -> Bool {
+        finishWrite(pasteboard.writeString(text, concealed: concealFromClipboardManagers))
+    }
+
+    @discardableResult
+    public func copyFileURL(_ url: URL) -> Bool {
+        finishWrite(pasteboard.writeFileURLs([url], concealed: concealFromClipboardManagers))
     }
 
     /// Returns `true` when the pasteboard carries `org.nspasteboard.ConcealedType` or

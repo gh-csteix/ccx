@@ -1577,12 +1577,15 @@ final class PinPanelAndManagerTests: XCTestCase {
             private var text: String?
 
             func clearContents() { pngData = nil; text = nil; changeCount += 1 }
-            func writeData(_ items: [(NSPasteboard.PasteboardType, Data)]) {
+            @discardableResult
+            func writeData(_ items: [(NSPasteboard.PasteboardType, Data)]) -> Bool {
                 pngData = items.first(where: { $0.0 == .png })?.1
                 text = nil
                 changeCount += 1
+                return true
             }
-            func writeString(_ string: String) { text = string; pngData = nil; changeCount += 1 }
+            @discardableResult
+            func writeString(_ string: String) -> Bool { text = string; pngData = nil; changeCount += 1; return true }
             func hasImageData() -> Bool { pngData != nil }
             func data(forType type: NSPasteboard.PasteboardType) -> Data? {
                 dataReadCount += 1

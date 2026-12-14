@@ -290,6 +290,19 @@ extension ClipboardStore {
         }
     }
 
+    /// Inspect a persisted PNG without expanding it to a full RGBA bitmap for clipboard copies.
+    nonisolated static func matchesHistoryPNG(_ data: Data, width: Int, height: Int) -> Bool {
+        guard data.starts(with: pngSignature),
+              data.suffix(12).elementsEqual([0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130]),
+              isSafeImageSize(width: width, height: height),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetStatus(source) == .statusComplete,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+        else { return false }
+        return (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue == width
+            && (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue == height
+    }
+
     /// Decodes image data with pixel-dimension/decompression-bomb guards and derives the
     /// pixel scale from its DPI metadata (72 DPI = 1x).
     nonisolated static func decode(_ data: Data) -> (CGImage, CGFloat)? {

@@ -65,7 +65,8 @@ final class SnipHistoryDiskStore: Sendable {
                 let pngURL = directoryURL.appendingPathComponent(pngName)
                 var hasPersistedPNG = Self.isExistingRegularUserFile(at: pngURL)
                 if !hasPersistedPNG {
-                    if let pngData = preEncodedPNG ?? ClipboardStore.encode(entry.image, type: .png, scale: entry.scale) {
+                    if let pngData = preEncodedPNG ?? entry.image.flatMap({ ClipboardStore.encodePNG($0, scale: entry.scale) }),
+                       pngData.count <= ClipboardStore.maxDecodeFileBytes {
                         hasPersistedPNG = Self.writePrivateFileAtomically(pngData, to: pngURL)
                     }
                 }

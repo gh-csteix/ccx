@@ -46,31 +46,6 @@ public enum SnipHistoryRetention: String, CaseIterable, Codable, Sendable {
     }
 }
 
-private final class LazyHistoryImageStorage: Sendable {
-    let inMemoryImage: CGImage?
-    let backingFileURL: URL?
-    let fallbackThumbnail: CGImage
-
-    init(inMemoryImage: CGImage?, backingFileURL: URL?, fallbackThumbnail: CGImage) {
-        self.inMemoryImage = inMemoryImage
-        self.backingFileURL = backingFileURL
-        self.fallbackThumbnail = fallbackThumbnail
-    }
-
-    func resolveImage() -> CGImage {
-        if let inMemoryImage {
-            return inMemoryImage
-        }
-        if let backingFileURL,
-           let data = SnipHistoryDiskStore.readPrivateRegularFile(at: backingFileURL, maxBytes: ClipboardStore.maxDecodeFileBytes),
-           let (decoded, _) = ClipboardStore.decode(data)
-        {
-            return decoded
-        }
-        return fallbackThumbnail
-    }
-}
-
 /// One captured snip kept in the recent history (disk-backed lazily, or strictly in-memory under `.clearOnQuit`).
 public struct SnipHistoryEntry: Identifiable, Sendable {
     public let id: UUID
@@ -86,16 +61,30 @@ public struct SnipHistoryEntry: Identifiable, Sendable {
     /// Captured area in AppKit global screen coordinates (points).
     public let screenRect: CGRect
 
-    private let imageStorage: LazyHistoryImageStorage
+    private let inMemoryImage: CGImage?
+    internal let backingFileURL: URL?
 
-    /// Full-resolution image, loaded lazily from the private disk cache when backed on disk.
-    public var image: CGImage {
-        imageStorage.resolveImage()
+    /// Never substitute a preview for a missing original. Tall previews can be cropped.
+    public var image: CGImage? {
+        if let inMemoryImage { return inMemoryImage }
+        guard let png = originalPNG(), let (decoded, _) = ClipboardStore.decode(png),
+              decoded.width == pixelWidth, decoded.height == pixelHeight else { return nil }
+        return decoded
+    }
+
+    internal func originalPNG() -> Data? {
+        guard let backingFileURL,
+              let png = SnipHistoryDiskStore.readPrivateRegularFile(
+                  at: backingFileURL, maxBytes: ClipboardStore.maxDecodeFileBytes
+              ),
+              ClipboardStore.matchesHistoryPNG(png, width: pixelWidth, height: pixelHeight)
+        else { return nil }
+        return png
     }
 
     /// Returns `true` when the full-resolution `CGImage` is already resident in RAM (not disk-backed).
     public var hasInMemoryFullImage: Bool {
-        imageStorage.inMemoryImage != nil
+        inMemoryImage != nil
     }
 
     /// Exposed for testing lazy startup loading without decoding disk-backed full PNGs.
@@ -103,13 +92,8 @@ public struct SnipHistoryEntry: Identifiable, Sendable {
         hasInMemoryFullImage
     }
 
-    /// Private disk backing URL when this entry has been compacted onto disk.
-    internal var backingFileURL: URL? {
-        imageStorage.backingFileURL
-    }
-
     var estimatedMemoryBytes: Int {
-        if let inMemory = imageStorage.inMemoryImage {
+        if let inMemory = inMemoryImage {
             return ClipboardStore.estimatedMemoryBytes(for: inMemory)
         }
         // Disk-backed entry: only thumbnail (~160px) + fingerprint (~9 KB) stay resident.
@@ -130,11 +114,8 @@ public struct SnipHistoryEntry: Identifiable, Sendable {
         self.fingerprint = ImageFingerprint(image: image)
         self.scale = scale
         self.screenRect = screenRect
-        self.imageStorage = LazyHistoryImageStorage(
-            inMemoryImage: image,
-            backingFileURL: nil,
-            fallbackThumbnail: thumb
-        )
+        self.inMemoryImage = image
+        self.backingFileURL = nil
     }
 
     internal init(
@@ -157,11 +138,8 @@ public struct SnipHistoryEntry: Identifiable, Sendable {
         self.fingerprint = fingerprint
         self.scale = scale
         self.screenRect = screenRect
-        self.imageStorage = LazyHistoryImageStorage(
-            inMemoryImage: inMemoryImage,
-            backingFileURL: backingFileURL,
-            fallbackThumbnail: thumbnail
-        )
+        self.inMemoryImage = inMemoryImage
+        self.backingFileURL = backingFileURL
     }
 
     private static let sRGBColorSpace = CGColorSpace(name: CGColorSpace.sRGB)
@@ -237,13 +215,20 @@ public enum ClipboardStoreError: Error, Equatable, LocalizedError {
 public protocol ClipboardPasteboard: AnyObject {
     var changeCount: Int { get }
     func clearContents()
-    func writeData(_ items: [(NSPasteboard.PasteboardType, Data)])
-    func writeLazyImage(png: Data, tiffProvider: @escaping @Sendable () -> Data?)
-    func writeLazyImage(png: Data, concealed: Bool, tiffProvider: @escaping @Sendable () -> Data?)
-    func writeString(_ string: String)
-    func writeString(_ string: String, concealed: Bool)
-    func writeFileURLs(_ urls: [URL])
-    func writeFileURLs(_ urls: [URL], concealed: Bool)
+    @discardableResult
+    func writeData(_ items: [(NSPasteboard.PasteboardType, Data)]) -> Bool
+    @discardableResult
+    func writeLazyImage(png: Data, tiffProvider: @escaping @Sendable () -> Data?) -> Bool
+    @discardableResult
+    func writeLazyImage(png: Data, concealed: Bool, tiffProvider: @escaping @Sendable () -> Data?) -> Bool
+    @discardableResult
+    func writeString(_ string: String) -> Bool
+    @discardableResult
+    func writeString(_ string: String, concealed: Bool) -> Bool
+    @discardableResult
+    func writeFileURLs(_ urls: [URL]) -> Bool
+    @discardableResult
+    func writeFileURLs(_ urls: [URL], concealed: Bool) -> Bool
     func hasImageData() -> Bool
     func hasAnyContent() -> Bool
     func hasConcealedOrTransientContent() -> Bool
@@ -254,18 +239,19 @@ public protocol ClipboardPasteboard: AnyObject {
 }
 
 public extension ClipboardPasteboard {
-    func writeLazyImage(png: Data, tiffProvider: @escaping @Sendable () -> Data?) {
+    @discardableResult
+    func writeLazyImage(png: Data, tiffProvider: @escaping @Sendable () -> Data?) -> Bool {
         var items: [(NSPasteboard.PasteboardType, Data)] = [(.png, png)]
         if let tiff = tiffProvider() {
             items.append((.tiff, tiff))
         }
-        writeData(items)
+        return writeData(items)
     }
 
-    func writeLazyImage(png: Data, concealed: Bool, tiffProvider: @escaping @Sendable () -> Data?) {
+    @discardableResult
+    func writeLazyImage(png: Data, concealed: Bool, tiffProvider: @escaping @Sendable () -> Data?) -> Bool {
         if !concealed {
-            writeLazyImage(png: png, tiffProvider: tiffProvider)
-            return
+            return writeLazyImage(png: png, tiffProvider: tiffProvider)
         }
         var items: [(NSPasteboard.PasteboardType, Data)] = [(.png, png)]
         for marker in ClipboardStore.concealmentPasteboardTypes {
@@ -274,16 +260,19 @@ public extension ClipboardPasteboard {
         if let tiff = tiffProvider() {
             items.append((.tiff, tiff))
         }
-        writeData(items)
+        return writeData(items)
     }
 
-    func writeString(_ string: String, concealed: Bool) {
+    @discardableResult
+    func writeString(_ string: String, concealed: Bool) -> Bool {
         writeString(string)
     }
 
-    func writeFileURLs(_ urls: [URL]) {}
+    @discardableResult
+    func writeFileURLs(_ urls: [URL]) -> Bool { false }
 
-    func writeFileURLs(_ urls: [URL], concealed: Bool) {
+    @discardableResult
+    func writeFileURLs(_ urls: [URL], concealed: Bool) -> Bool {
         writeFileURLs(urls)
     }
 
