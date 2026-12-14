@@ -133,7 +133,6 @@ final class AppRecordingSaveQueueTests: XCTestCase {
         let arbiter = ActivityArbiter()
 
         var completions: [@MainActor (URL?) -> Void] = []
-        var keepRecording = true
         var promptCount = 0
         let coordinator = AppFileSaveCoordinator(
             clipboardStore: clipboardStore,
@@ -145,7 +144,7 @@ final class AppRecordingSaveQueueTests: XCTestCase {
             },
             recordingRecoveryPrompt: { _, _ in
                 promptCount += 1
-                return keepRecording
+                return promptCount == 1 // Keep on the first prompt and discard on retry.
             }
         )
 
@@ -169,9 +168,9 @@ final class AppRecordingSaveQueueTests: XCTestCase {
         XCTAssertEqual(promptCount, 1)
         XCTAssertEqual(try Data(contentsOf: disposable.fileURL), Data("DELETE-ME".utf8))
         XCTAssertTrue(coordinator.isPresentingSavePanel)
-        keepRecording = false
         let retry = try XCTUnwrap(completions.dropFirst(2).first)
         retry(nil)
+        XCTAssertEqual(promptCount, 2)
 
         XCTAssertFalse(FileManager.default.fileExists(atPath: disposable.fileURL.path))
         XCTAssertTrue(arbiter.canTerminateNow)

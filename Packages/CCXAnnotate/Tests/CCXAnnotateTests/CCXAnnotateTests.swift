@@ -726,7 +726,7 @@ struct CCXAnnotateTests {
             }
         }
 
-        try CCXL10n.withLanguageForTesting(.zhHans) {
+        CCXL10n.withLanguageForTesting(.zhHans) {
             let pinToolbar = AnnotationActionToolbar(preset: .pin)
             let tooltips = pinToolbar.primaryStack.arrangedSubviews.compactMap { ($0 as? NSButton)?.toolTip }
             #expect(tooltips.contains("完成编辑 (Return)"))

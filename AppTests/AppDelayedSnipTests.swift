@@ -292,7 +292,8 @@ final class AppDelayedSnipTests: XCTestCase {
         XCTAssertEqual(controller.pendingInitialSelection?.displayID, region.displayID)
         XCTAssertEqual(controller.pendingInitialSelection?.localRect, region.localRect)
 
-        await waitUntil { readyCount == 1 }
+        let reachedReady = await waitUntil { readyCount == 1 }
+        XCTAssertTrue(reachedReady, "The delayed capture should fire exactly once")
         XCTAssertEqual(consumedSelection?.displayID, region.displayID)
         XCTAssertEqual(consumedSelection?.localRect, region.localRect)
         XCTAssertNil(controller.consumePendingInitialSelection(), "Consuming pending selection must clear it")
