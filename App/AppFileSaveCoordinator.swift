@@ -23,11 +23,10 @@ final class AppFileSaveCoordinator {
     private static let lastSaveDirectoryKey = "CCXLastSaveDirectory"
     private static let recordingsDirectoryKey = "CCXRecordingsDirectory"
     private nonisolated static let maxQuickSaveSuffixAttempts = 9_999
-    private nonisolated static let maxRetainedPasteboardRecordings = 3
-    private nonisolated static let pasteboardCleanupQueue = DispatchQueue(
-        label: "com.lizhichaox.ccx.pasteboard-cleanup",
-        qos: .utility
-    )
+    var pasteboardExpiryTask: Task<Void, Never>?
+    var pasteboardExpiryGeneration: UInt64 = 0
+    var pasteboardClearGeneration: UInt64 = 0
+    var pasteboardRetentionInterval = ClipboardStore.retention24HoursInterval
     private static let fileTimestampFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -40,10 +39,10 @@ final class AppFileSaveCoordinator {
         case recording(RecordingResult, (@MainActor (Bool) -> Void)?)
     }
 
-    private let clipboardStore: ClipboardStore
-    private let activityArbiter: ActivityArbiter
+    let clipboardStore: ClipboardStore
+    let activityArbiter: ActivityArbiter
     private let userDefaults: UserDefaults
-    private let pasteboardDirectoryProvider: @Sendable () -> URL
+    let pasteboardDirectoryProvider: @Sendable () -> URL
     private let recordingSavePanelPresenter: RecordingSavePanelPresenter?
     private let recordingRecoveryPrompt: RecordingRecoveryPrompt?
 
@@ -320,7 +319,10 @@ final class AppFileSaveCoordinator {
 
     func copyRecordingsFolderPath() {
         let path = currentRecordingsFolderDisplayPath()
-        clipboardStore.copyText(path)
+        guard clipboardStore.copyText(path) else {
+            onNotice?(ClipboardStore.CopyResult.failed.message, "exclamationmark.triangle")
+            return
+        }
         onClipboardOrHistoryUpdated?()
         onNotice?(CCXL10n.text("Copied Folder Path", zh: "已拷贝目录路径"), "doc.on.doc")
     }
@@ -399,51 +401,6 @@ final class AppFileSaveCoordinator {
     }
 
     // MARK: - Recording Save Queue & Pasteboard Staging
-
-    func copyRecordingToPasteboard(_ result: RecordingResult) {
-        let stem = Self.defaultFileStem(for: Date())
-        let ext = result.format.fileExtension
-        let label = result.format.label
-        let exportToken = activityArbiter.begin(.backgroundExport)
-        let pasteDirProvider = pasteboardDirectoryProvider
-
-        Self.pasteboardCleanupQueue.async { [weak self] in
-            do {
-                let pasteDir = pasteDirProvider()
-                guard AtomicFileWriter.ensurePrivateDirectory(at: pasteDir) else {
-                    throw CocoaError(.fileWriteNoPermission)
-                }
-
-                let destURL = try AtomicFileWriter.moveFileExclusively(
-                    from: result.fileURL,
-                    in: pasteDir,
-                    stem: stem,
-                    fileExtension: ext,
-                    maxSuffixAttempts: Self.maxQuickSaveSuffixAttempts
-                )
-                PrivateFileSecurity.restrictRegularFilePermissions(at: destURL, mode: 0o600)
-                AtomicFileWriter.prunePrivateEntries(in: pasteDir, keepingLatest: Self.maxRetainedPasteboardRecordings)
-
-                Task { @MainActor [weak self] in
-                    defer { exportToken.end() }
-                    guard let self else { return }
-                    self.clipboardStore.copyFileURL(destURL)
-                    self.onClipboardOrHistoryUpdated?()
-                    self.onNotice?(CCXL10n.text("Copied \(label)", zh: "已拷贝 \(label)"), "doc.on.doc")
-                }
-            } catch {
-                Task { @MainActor [weak self] in
-                    defer { exportToken.end() }
-                    guard let self else { return }
-                    self.onNotice?(
-                        CCXL10n.text("Copy Failed — Choose Save Location", zh: "拷贝失败，请选择保存位置"),
-                        "exclamationmark.triangle"
-                    )
-                    self.presentSavePanel(for: result)
-                }
-            }
-        }
-    }
 
     private func syncPendingSaveCondition() {
         activityArbiter.setCondition(.savePanel, active: !pendingSaves.isEmpty)
@@ -661,72 +618,6 @@ final class AppFileSaveCoordinator {
         }
     }
 
-    // MARK: - Pasteboard Cache Helpers
-
-    var pasteboardRecordingsDirectoryURL: URL {
-        pasteboardDirectoryProvider()
-    }
-
-    func scheduleStartupPasteboardCleanup(olderThan maxAge: TimeInterval = 86_400) {
-        schedulePruneExpiredPasteboardRecordings(olderThan: maxAge)
-    }
-
-    func schedulePruneExpiredPasteboardRecordings(
-        olderThan maxAge: TimeInterval = ClipboardStore.retention24HoursInterval,
-        now: Date = Date()
-    ) {
-        let dir = pasteboardDirectoryProvider()
-        Self.pasteboardCleanupQueue.async {
-            AtomicFileWriter.cleanupPrivateEntries(in: dir, olderThan: maxAge, now: now)
-            AtomicFileWriter.prunePrivateEntries(in: dir, keepingLatest: Self.maxRetainedPasteboardRecordings)
-        }
-    }
-
-    static func shouldClearPasteboardRecordings(for policy: SnipHistoryRetention) -> Bool {
-        policy == .clearOnQuit || policy == .disabled
-    }
-
-    func scheduleClearPasteboardRecordings() {
-        let dir = pasteboardDirectoryProvider()
-        Self.pasteboardCleanupQueue.async {
-            AtomicFileWriter.clearPrivateEntries(in: dir)
-        }
-    }
-
-    func clearPasteboardRecordingsSynchronously() {
-        let dir = pasteboardDirectoryProvider()
-        Self.pasteboardCleanupQueue.sync {
-            AtomicFileWriter.clearPrivateEntries(in: dir)
-        }
-    }
-
-    func clearPasteboardRecordingsIfNeededOnTerminate() {
-        guard Self.shouldClearPasteboardRecordings(for: clipboardStore.retentionPolicy) else { return }
-        clearPasteboardRecordingsSynchronously()
-        if clipboardStore.ownsCurrentPasteboardContent {
-            clipboardStore.clearClipboard()
-        }
-    }
-
-    func handleRetentionPolicyChanged(_ policy: SnipHistoryRetention) {
-        guard Self.shouldClearPasteboardRecordings(for: policy) else { return }
-        scheduleClearPasteboardRecordings()
-    }
-
-    func flushPasteboardCleanupForTesting() {
-        Self.pasteboardCleanupQueue.sync {}
-    }
-
-    nonisolated static func measurePasteboardCacheBytes(in directory: URL) -> UInt64 {
-        pasteboardCleanupQueue.sync {
-            AppResourceMonitor.totalRegularFilesByteSize(in: [directory])
-        }
-    }
-
-    nonisolated static func defaultPasteboardRecordingsDirectoryURL() -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("CCXPasteboard", isDirectory: true)
-    }
-
     // MARK: - File Naming & Error Formatting
 
     /// Returns `CCX-yyyyMMdd-HHmmss.png` for the given date.
@@ -738,7 +629,7 @@ final class AppFileSaveCoordinator {
         "\(defaultFileStem(for: date)).\(format.fileExtension)"
     }
 
-    private static func defaultFileStem(for date: Date) -> String {
+    static func defaultFileStem(for date: Date) -> String {
         "CCX-\(fileTimestampFormatter.string(from: date))"
     }
 

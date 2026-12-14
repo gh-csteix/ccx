@@ -337,6 +337,86 @@ final class AppRecordingSaveQueueTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: victim), Data("SAFE".utf8))
     }
 
+    func testStandaloneRecordingExpiresWithoutSnipsOrMenuInteraction() async throws {
+        let pb = InMemoryClipboardPasteboard()
+        let store = ClipboardStore(pasteboard: pb, userDefaults: userDefaults)
+        store.retentionPolicy = .clearAfter24Hours
+        let dir = tempRoot.appendingPathComponent("Expiry", isDirectory: true)
+        let coordinator = AppFileSaveCoordinator(
+            clipboardStore: store, activityArbiter: ActivityArbiter(), userDefaults: userDefaults,
+            pasteboardDirectoryProvider: { dir }
+        )
+        coordinator.pasteboardRetentionInterval = 0.5
+        let result = try makeRecordingResult(name: "solo.mp4", contents: "VIDEO")
+        coordinator.copyRecordingToPasteboard(result)
+        await waitUntil { coordinator.pasteboardExpiryTask != nil }
+        XCTAssertTrue(store.history.isEmpty)
+        XCTAssertTrue(store.ownsCurrentPasteboardContent)
+        let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil).first)
+        pb.writeString("New content")
+        await waitUntil { !FileManager.default.fileExists(atPath: file.path) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertNil(coordinator.pasteboardExpiryTask)
+        XCTAssertEqual(pb.string(), "New content")
+    }
+
+    func testRecordingExpiryRearmsAtStartupAndCancelsOnPolicyChange() async throws {
+        let store = ClipboardStore(pasteboard: InMemoryClipboardPasteboard(), userDefaults: userDefaults)
+        store.retentionPolicy = .clearAfter24Hours
+        let dir = tempRoot.appendingPathComponent("ExistingCache", isDirectory: true)
+        XCTAssertTrue(AtomicFileWriter.ensurePrivateDirectory(at: dir))
+        let file = dir.appendingPathComponent("existing.mp4")
+        try Data("Existing".utf8).write(to: file)
+        let coordinator = AppFileSaveCoordinator(
+            clipboardStore: store, activityArbiter: ActivityArbiter(), userDefaults: userDefaults,
+            pasteboardDirectoryProvider: { dir }
+        )
+        coordinator.scheduleStartupPasteboardCleanup()
+        await waitUntil { coordinator.pasteboardExpiryTask != nil }
+        XCTAssertNotNil(coordinator.pasteboardExpiryTask)
+        store.retentionPolicy = .keep20
+        coordinator.handleRetentionPolicyChanged(.keep20)
+        XCTAssertNil(coordinator.pasteboardExpiryTask)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        store.retentionPolicy = .clearAfter24Hours
+        coordinator.handleRetentionPolicyChanged(.clearAfter24Hours)
+        await waitUntil { coordinator.pasteboardExpiryTask != nil }
+        XCTAssertNotNil(coordinator.pasteboardExpiryTask)
+        coordinator.scheduleClearPasteboardRecordings()
+        coordinator.flushPasteboardCleanupForTesting()
+        XCTAssertNil(coordinator.pasteboardExpiryTask)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testNewerCopyDuringRecordingStagingOffersOriginalForSaveAs() async throws {
+        let pb = InMemoryClipboardPasteboard()
+        let store = ClipboardStore(pasteboard: pb, userDefaults: userDefaults)
+        let dir = tempRoot.appendingPathComponent("CopyRace", isDirectory: true)
+        var recovery: RecordingResult?
+        var finish: (@MainActor (URL?) -> Void)?
+        let coordinator = AppFileSaveCoordinator(
+            clipboardStore: store, activityArbiter: ActivityArbiter(), userDefaults: userDefaults,
+            pasteboardDirectoryProvider: { dir },
+            recordingSavePanelPresenter: { result, _, _, completion in
+                recovery = result
+                finish = completion
+                return nil
+            }
+        )
+        let result = try makeRecordingResult(name: "recover.mp4", contents: "ORIGINAL")
+        coordinator.copyRecordingToPasteboard(result)
+        pb.writeString("New content")
+        await waitUntil { recovery != nil }
+        XCTAssertEqual(recovery, result)
+        XCTAssertEqual(try Data(contentsOf: result.fileURL), Data("ORIGINAL".utf8))
+        XCTAssertEqual(pb.string(), "New content")
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
+        let destination = tempRoot.appendingPathComponent("saved.mp4")
+        finish?(destination)
+        await waitUntil { !coordinator.isPresentingSavePanel }
+        XCTAssertEqual(try Data(contentsOf: destination), Data("ORIGINAL".utf8))
+    }
+
     func testCopyRecordingToPasteboardAndOwnedOnlyClipboardClear() async throws {
         let pasteboard = InMemoryClipboardPasteboard()
         let clipboardStore = ClipboardStore(pasteboard: pasteboard, userDefaults: userDefaults)

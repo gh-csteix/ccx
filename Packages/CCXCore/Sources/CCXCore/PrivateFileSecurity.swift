@@ -254,6 +254,39 @@ public enum PrivateFileSecurity {
         return data
     }
 
+    /// Stage an independent recording while keeping the original available for Save As.
+    /// APFS clones are copy-on-write. Other volumes use a file-descriptor based copy.
+    public static func copyPrivateFileExclusively(from source: URL, to destination: URL) throws {
+        guard let (srcDir, srcName) = openParentDirectory(for: source) else { throw CocoaError(.fileReadNoPermission) }
+        defer { Darwin.close(srcDir) }
+        let src = Darwin.openat(srcDir, srcName, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        guard src >= 0 else { throw CocoaError(.fileReadNoPermission) }
+        defer { Darwin.close(src) }
+        var st = stat()
+        guard fstat(src, &st) == 0, st.st_uid == getuid(), st.st_nlink == 1,
+              (st.st_mode & S_IFMT) == S_IFREG, st.st_size > 0,
+              let (destDir, destName) = openParentDirectory(for: destination)
+        else { throw CocoaError(.fileReadNoPermission) }
+        defer { Darwin.close(destDir) }
+        guard fstat(destDir, &st) == 0, st.st_uid == getuid(), st.st_mode & 0o077 == 0 else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        if fclonefileat(src, destDir, destName, 0) == 0 {
+            guard restrictRegularFilePermissions(at: destination) else {
+                removeOwnedRegularFileIfPresent(at: destination)
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            return
+        }
+        let fd = Darwin.openat(destDir, destName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        defer { Darwin.close(fd) }
+        guard fcopyfile(src, fd, nil, copyfile_flags_t(COPYFILE_DATA)) == 0 else {
+            Darwin.unlinkat(destDir, destName, 0)
+            throw CocoaError(.fileWriteUnknown)
+        }
+    }
+
     /// Tightens permissions on an existing owned, non-symlink regular file via
     /// `open(O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)` + `fstat` + `fchmod`.
     @discardableResult

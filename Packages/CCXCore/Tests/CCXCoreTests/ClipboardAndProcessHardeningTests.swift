@@ -24,6 +24,27 @@ final class ClipboardAndProcessHardeningTests: XCTestCase {
         return dir
     }
 
+    func testRecordingCopyPreservesSourceAndRefusesExistingDestinationsAndLinks() throws {
+        let root = try makeTempDirectory()
+        let cache = root.appendingPathComponent("private")
+        XCTAssertTrue(PrivateFileSecurity.ensurePrivateDirectory(at: cache))
+        let source = root.appendingPathComponent("source.mp4")
+        let dest = cache.appendingPathComponent("copy.mp4")
+        let data = Data("test recording".utf8)
+        try data.write(to: source)
+        try PrivateFileSecurity.copyPrivateFileExclusively(from: source, to: dest)
+        XCTAssertTrue(PrivateFileSecurity.isOwnedRegularFile(at: dest, requireMode: 0o600, allowHardLinks: false))
+        XCTAssertEqual(try Data(contentsOf: dest), data)
+        try Data("changed".utf8).write(to: source)
+        XCTAssertThrowsError(try PrivateFileSecurity.copyPrivateFileExclusively(from: source, to: dest))
+        XCTAssertEqual(try Data(contentsOf: dest), data)
+        let link = cache.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+        XCTAssertThrowsError(try PrivateFileSecurity.copyPrivateFileExclusively(from: source, to: link))
+        XCTAssertThrowsError(try PrivateFileSecurity.copyPrivateFileExclusively(from: link, to: cache.appendingPathComponent("other")))
+        XCTAssertEqual(try Data(contentsOf: source), Data("changed".utf8))
+    }
+
     // MARK: - [P0] Clipboard Privacy Boundary & Bounded Peek
 
     @MainActor
@@ -45,22 +66,27 @@ final class ClipboardAndProcessHardeningTests: XCTestCase {
                 changeCount += 1
             }
 
-            func writeData(_ items: [(NSPasteboard.PasteboardType, Data)]) {
+            @discardableResult
+            func writeData(_ items: [(NSPasteboard.PasteboardType, Data)]) -> Bool {
                 storedString = nil
                 storedPNG = items.first(where: { $0.0 == .png })?.1
                 concealed = items.contains(where: { ClipboardStore.concealmentPasteboardTypes.contains($0.0) })
                 changeCount += 1
+                return true
             }
 
-            func writeString(_ string: String) {
+            @discardableResult
+            func writeString(_ string: String) -> Bool {
                 writeString(string, concealed: false)
             }
 
-            func writeString(_ string: String, concealed: Bool) {
+            @discardableResult
+            func writeString(_ string: String, concealed: Bool) -> Bool {
                 storedPNG = nil
                 storedString = string
                 self.concealed = concealed
                 changeCount += 1
+                return true
             }
 
             func hasImageData() -> Bool {
@@ -257,7 +283,7 @@ final class ClipboardAndProcessHardeningTests: XCTestCase {
 
         let compactedEntry = try XCTUnwrap(store.recordAndCopyImage(cropped, scale: 1, screenRect: .zero))
         XCTAssertTrue(compactedEntry.image !== cropped)
-        XCTAssertFalse(ClipboardStore.isOversizedBackingImage(compactedEntry.image))
+        XCTAssertFalse(ClipboardStore.isOversizedBackingImage(try XCTUnwrap(compactedEntry.image)))
         XCTAssertFalse(store.hasClipboardChangedSinceLatestSnip)
 
         // External clipboard write flips hasClipboardChangedSinceLatestSnip to true.

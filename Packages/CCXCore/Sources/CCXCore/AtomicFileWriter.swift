@@ -389,24 +389,31 @@ public enum AtomicFileWriter {
     }
 
     /// Removes owned regular/symlink entries older than `maxAge` in a private directory.
+    /// Returns the earliest remaining expiration for one-shot scheduling.
+    @discardableResult
     public static func cleanupPrivateEntries(
         in directory: URL,
         olderThan maxAge: TimeInterval,
         now: Date = Date()
-    ) {
-        guard isPrivateExistingDirectory(at: directory) else { return }
+    ) -> Date? {
+        guard isPrivateExistingDirectory(at: directory) else { return nil }
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: nil,
             options: []
-        ) else { return }
-        let cutoff = now.addingTimeInterval(-maxAge)
+        ) else { return nil }
+        var nextExpiry: Date?
         for url in urls {
-            if let created = symlinkSafeCreationDate(at: url), created < cutoff {
+            guard let created = symlinkSafeCreationDate(at: url) else { continue }
+            let expiry = created.addingTimeInterval(maxAge)
+            if expiry <= now {
                 unlinkOwnedEntry(at: url)
+            } else {
+                nextExpiry = min(nextExpiry ?? expiry, expiry)
             }
         }
+        return nextExpiry
     }
 
     // MARK: - Private Helpers
