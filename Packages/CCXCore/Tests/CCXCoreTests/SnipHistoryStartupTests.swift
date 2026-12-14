@@ -122,3 +122,170 @@ final class SnipHistoryStartupTests: XCTestCase {
         XCTAssertTrue(store.history.allSatisfy { $0.image != nil })
     }
 }
+
+// MARK: - Private disk previews
+
+extension SnipHistoryStartupTests {
+    private func previewURL(_ directory: URL, _ entry: SnipHistoryEntry) -> URL {
+        directory.appendingPathComponent(SnipHistoryPreviews.name(for: entry.id))
+    }
+
+    private func originalURL(_ directory: URL, _ entry: SnipHistoryEntry) -> URL {
+        directory.appendingPathComponent("\(entry.id.uuidString).png")
+    }
+
+    func testWarmPreviewIsPrivateSurvivesRestartAndEvictsWithItsOriginal() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let seed = makeStore(directory, limit: 1)
+        let input = try image(width: 2000, height: 1200)
+        let entry = try XCTUnwrap(seed.recordSnip(image: input, scale: 2, screenRect: .zero))
+        seed.flushPendingPersistence()
+        let preview = previewURL(directory, entry)
+        let original = originalURL(directory, entry)
+        let originalBytes = try Data(contentsOf: original)
+        let previewBytes = try Data(contentsOf: preview)
+        XCTAssertTrue(PrivateFileSecurity.isOwnedRegularFile(at: preview, requireMode: 0o600))
+        XCTAssertLessThanOrEqual(previewBytes.count, 128 * 1024)
+        let version = try XCTUnwrap(PrivateFileSecurity.privateFileVersion(at: preview, maxBytes: 128 * 1024))
+        let index = directory.appendingPathComponent("index.json")
+        let indexVersion = try XCTUnwrap(PrivateFileSecurity.privateFileVersion(at: index, maxBytes: 2_000_000))
+        XCTAssertNotNil(try records(in: directory).first?.previewVersion)
+
+        let store = makeStore(directory, limit: 1)
+        try await awaitHistory(store, count: 1)
+        let restored = try XCTUnwrap(store.history.first)
+        XCTAssertFalse(restored.hasInMemoryFullImage)
+        XCTAssertEqual(restored.fingerprint, entry.fingerprint)
+        XCTAssertEqual(restored.thumbnail.width, 160)
+        XCTAssertEqual(restored.originalPNG(), originalBytes)
+        XCTAssertEqual(PrivateFileSecurity.privateFileVersion(at: preview, maxBytes: 128 * 1024), version)
+        XCTAssertEqual(PrivateFileSecurity.privateFileVersion(at: index, maxBytes: 2_000_000), indexVersion)
+
+        store.recordSnip(image: try image(), scale: 1, screenRect: .zero)
+        store.flushPendingPersistence()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: preview.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: original.path))
+        XCTAssertNil(try records(in: directory).first?.previewVersion)
+    }
+
+    func testWrongPreviewAndSameSizeOriginalReplacementCannotReuseOldPixelsOrIdentity() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let seed = makeStore(directory)
+        let first = try image(width: 2048, height: 1024, gray: 0.1)
+        let entry = try XCTUnwrap(seed.recordSnip(image: first, scale: 1, screenRect: .zero))
+        seed.flushPendingPersistence()
+        let preview = previewURL(directory, entry)
+        let original = originalURL(directory, entry)
+        let wrongPreview = try XCTUnwrap(ClipboardStore.encodePNG(image(width: 160, height: 80, gray: 0.9), scale: 1))
+        XCTAssertTrue(PrivateFileSecurity.writePrivateRegularFileAtomically(wrongPreview, to: preview))
+        let healed = makeStore(directory)
+        try await awaitHistory(healed, count: 1)
+        let old = try XCTUnwrap(healed.history.first)
+        XCTAssertEqual(old.fingerprint, entry.fingerprint)
+        XCTAssertNotEqual(try Data(contentsOf: preview), wrongPreview)
+        let oldSample = try XCTUnwrap(CCXColorSample.samplePixel(from: old.thumbnail, pixelX: 5, pixelY: 5))
+        XCTAssertLessThan(oldSample.red, 100)
+
+        let second = try image(width: 2048, height: 1024, gray: 0.9)
+        let replacement = try XCTUnwrap(ClipboardStore.encodePNG(second, scale: 1))
+        XCTAssertTrue(PrivateFileSecurity.writePrivateRegularFileAtomically(replacement, to: original))
+        let changed = makeStore(directory)
+        try await awaitHistory(changed, count: 1)
+        let latest = try XCTUnwrap(changed.history.first)
+        XCTAssertNotEqual(latest.fingerprint, entry.fingerprint)
+        XCTAssertTrue(latest.fingerprint.matches(ImageFingerprint(image: second)))
+        let sample = try XCTUnwrap(CCXColorSample.samplePixel(from: latest.thumbnail, pixelX: 5, pixelY: 5))
+        XCTAssertGreaterThan(sample.red, 180)
+        XCTAssertEqual(latest.originalPNG(), replacement)
+    }
+
+    func testTallPreviewDoesNotReplaceMissingOriginalAndPrivacyModesLeaveNoFiles() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let seed = makeStore(directory)
+        let input = try image(width: 600, height: 4000)
+        let entry = try XCTUnwrap(seed.recordSnip(image: input, scale: 1, screenRect: .zero))
+        seed.flushPendingPersistence()
+        let store = makeStore(directory)
+        try await awaitHistory(store, count: 1)
+        let tall = try XCTUnwrap(store.history.first)
+        XCTAssertEqual(tall.thumbnail.width, 80)
+        XCTAssertEqual(tall.thumbnail.height, 160)
+        XCTAssertEqual(tall.image?.height, 4000)
+        try FileManager.default.removeItem(at: originalURL(directory, entry))
+        let missing = makeStore(directory)
+        missing.flushPendingPersistence()
+        await Task.yield()
+        XCTAssertTrue(missing.history.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: previewURL(directory, entry).path))
+
+        for mode in [SnipHistoryRetention.clearOnQuit, .disabled] {
+            missing.retentionPolicy = .keep20
+            let saved = try XCTUnwrap(missing.recordSnip(image: input, scale: 1, screenRect: .zero))
+            missing.flushPendingPersistence()
+            XCTAssertTrue(FileManager.default.fileExists(atPath: previewURL(directory, saved).path))
+            missing.retentionPolicy = mode
+            missing.recordSnip(image: input, scale: 1, screenRect: .zero)
+            missing.flushPendingPersistence()
+            XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+        }
+    }
+
+    func testPrivatePreviewRejectsSymlinksAndSharedFilePermissionsAreNeverChanged() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let outside = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            try? FileManager.default.removeItem(at: directory)
+            try? FileManager.default.removeItem(at: outside)
+        }
+        let seed = makeStore(directory)
+        let input = try image(width: 2048, height: 1024)
+        let entry = try XCTUnwrap(seed.recordSnip(image: input, scale: 2, screenRect: .zero))
+        seed.flushPendingPersistence()
+        let preview = previewURL(directory, entry)
+        let data = try Data(contentsOf: preview)
+        try data.write(to: outside)
+        XCTAssertEqual(chmod(outside.path, 0o644), 0)
+        try FileManager.default.removeItem(at: preview)
+        try FileManager.default.createSymbolicLink(at: preview, withDestinationURL: outside)
+        let relaunched = makeStore(directory)
+        try await awaitHistory(relaunched, count: 1)
+        XCTAssertEqual(relaunched.history.first?.id, entry.id)
+        XCTAssertTrue(PrivateFileSecurity.isOwnedRegularFile(at: outside, requireMode: 0o644))
+        XCTAssertEqual(try Data(contentsOf: outside), data)
+        let link = directory.appendingPathComponent("test-link")
+        try FileManager.default.linkItem(at: outside, to: link)
+        XCTAssertNil(SnipHistoryDiskStore.readPrivateRegularFile(at: link, maxBytes: 128 * 1024))
+        XCTAssertTrue(PrivateFileSecurity.isOwnedRegularFile(at: outside, requireMode: 0o644))
+    }
+
+    func testMalformedOptionalPreviewFieldsAndOrphansCannotDamageOriginals() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = makeStore(directory)
+        let image = try image(width: 2048, height: 1024)
+        let older = try XCTUnwrap(store.recordSnip(image: image, scale: 1, screenRect: .zero))
+        let newer = try XCTUnwrap(store.recordSnip(image: image, scale: 1, screenRect: .zero))
+        store.flushPendingPersistence()
+        let index = directory.appendingPathComponent("index.json")
+        var raw = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: index)) as? [[String: Any]])
+        raw[0]["previewVersion"] = [1, 2, 3]
+        raw[1]["fingerprint"] = false
+        XCTAssertTrue(PrivateFileSecurity.writePrivateRegularFileAtomically(
+            try JSONSerialization.data(withJSONObject: raw), to: index
+        ))
+        let recovered = makeStore(directory)
+        try await awaitHistory(recovered, count: 2)
+        XCTAssertEqual(recovered.history.map(\.id), [newer.id, older.id])
+        XCTAssertTrue(try records(in: directory).allSatisfy { $0.previewVersion != nil && $0.fingerprint != nil })
+
+        let orphan = directory.appendingPathComponent(SnipHistoryPreviews.name(for: UUID()))
+        try Data([1, 2, 3]).write(to: orphan)
+        let warm = makeStore(directory)
+        try await awaitHistory(warm, count: 2)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path))
+        XCTAssertTrue(warm.history.allSatisfy { $0.originalPNG() != nil })
+    }
+}

@@ -200,6 +200,21 @@ public enum PrivateFileSecurity {
         return errno == ENOENT
     }
 
+    /// A cache key for the current generation of a private file. It cannot authorize reads.
+    static func privateFileVersion(at url: URL, maxBytes: Int) -> String? {
+        guard let (parentFD, name) = openParentDirectory(for: url) else { return nil }
+        defer { Darwin.close(parentFD) }
+        var info = stat()
+        guard Darwin.fstatat(parentFD, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
+              (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == Darwin.getuid(),
+              info.st_nlink == 1, info.st_mode & 0o777 == 0o600,
+              info.st_size > 0, info.st_size <= maxBytes else { return nil }
+        let modification = info.st_mtimespec
+        let change = info.st_ctimespec
+        return "\(info.st_dev).\(info.st_ino).\(info.st_size).\(modification.tv_sec).\(modification.tv_nsec)"
+            + ".\(change.tv_sec).\(change.tv_nsec)"
+    }
+
     /// Reads an owned, non-symlink regular file up to `maxBytes` via
     /// `open(O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)` + `fstat`, optionally self-healing
     /// its permissions to `0o600` on the already-open file descriptor via `fchmod`.
@@ -209,17 +224,18 @@ public enum PrivateFileSecurity {
         selfHealPermissions: Bool = false
     ) -> Data? {
         guard url.isFileURL, maxBytes >= 0 else { return nil }
-        let path = normalizedPath(url.path)
-        guard !path.isEmpty else { return nil }
+        guard let (parentFD, name) = openParentDirectory(for: url) else { return nil }
+        defer { Darwin.close(parentFD) }
 
-        let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard fd >= 0 else { return nil }
-        defer { _ = Darwin.close(fd) }
+        let descriptor = Darwin.openat(parentFD, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        defer { _ = Darwin.close(descriptor) }
 
         var st = stat()
-        guard Darwin.fstat(fd, &st) == 0,
+        guard Darwin.fstat(descriptor, &st) == 0,
               (st.st_mode & S_IFMT) == S_IFREG,
               st.st_uid == Darwin.getuid(),
+              !selfHealPermissions || st.st_nlink == 1,
               st.st_size >= 0,
               st.st_size <= Int64(maxBytes)
         else {
@@ -227,7 +243,7 @@ public enum PrivateFileSecurity {
         }
 
         if selfHealPermissions, (st.st_mode & 0o777) != 0o600 {
-            _ = Darwin.fchmod(fd, 0o600)
+            guard Darwin.fchmod(descriptor, 0o600) == 0 else { return nil }
         }
 
         var data = Data()
@@ -236,7 +252,7 @@ public enum PrivateFileSecurity {
 
         while true {
             let bytesRead = chunk.withUnsafeMutableBytes { buf in
-                Darwin.read(fd, buf.baseAddress, buf.count)
+                Darwin.read(descriptor, buf.baseAddress, buf.count)
             }
             if bytesRead > 0 {
                 if data.count + bytesRead > maxBytes {

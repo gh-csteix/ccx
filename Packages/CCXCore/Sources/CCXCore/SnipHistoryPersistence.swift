@@ -9,6 +9,7 @@ final class SnipHistoryDiskStore: Sendable {
     static let maxIndexFileBytes = 2 * 1024 * 1024 // 2 MB
 
     let directoryURL: URL
+    private let previews: SnipHistoryPreviews
     private let ioQueue = DispatchQueue(label: "com.lizhichaox.ccx.snip-history-io", qos: .utility)
 
     /// Keep queued bitmaps only while they belong to the latest history. The serial writer
@@ -37,6 +38,7 @@ final class SnipHistoryDiskStore: Sendable {
 
     init(directoryURL: URL) {
         self.directoryURL = directoryURL
+        previews = SnipHistoryPreviews(directory: directoryURL)
     }
 
     static func defaultDirectoryURL() -> URL {
@@ -62,17 +64,26 @@ final class SnipHistoryDiskStore: Sendable {
             records = requested
         }
         if records.isEmpty {
+            previews.retain([])
             Self.removeAllChildren(in: directoryURL)
             return true
         }
         let indexURL = directoryURL.appendingPathComponent("index.json")
-        guard let data = try? JSONEncoder().encode(records), data.count <= Self.maxIndexFileBytes,
+        let indexed = previews.attachVersions(to: records)
+        guard let data = try? JSONEncoder().encode(indexed), data.count <= Self.maxIndexFileBytes,
               Self.writePrivateFileAtomically(data, to: indexURL) else { return false }
         // Only evict originals after the replacement index has committed.
-        Self.pruneUnreferencedFiles(
-            in: directoryURL, keepingPNGNames: Set(records.map { "\($0.id.uuidString).png" })
-        )
+        pruneFiles(keeping: indexed)
         return true
+    }
+
+    private func pruneFiles(keeping indexed: [SnipHistoryManifestRecord]) {
+        previews.retain(Set(indexed.map(\.id)))
+        var names = Set(indexed.map { "\($0.id.uuidString).png" })
+        for record in indexed where record.previewVersion != nil {
+            names.insert(SnipHistoryPreviews.name(for: record.id))
+        }
+        Self.pruneUnreferencedFiles(in: directoryURL, keepingPNGNames: names)
     }
 
     func save(
@@ -83,6 +94,9 @@ final class SnipHistoryDiskStore: Sendable {
         onPersistedToDisk: (@Sendable (UUID, URL) -> Void)? = nil
     ) {
         let id = entry.id
+        let thumbnail = entry.thumbnail
+        let width = entry.pixelWidth
+        let height = entry.pixelHeight
         let input: PendingImage
         if let preEncodedPNG {
             input = PendingImage { preEncodedPNG }
@@ -111,7 +125,9 @@ final class SnipHistoryDiskStore: Sendable {
                     }
                 }
 
-                guard hasPersistedPNG, publish(manifest) else { return }
+                guard hasPersistedPNG else { return }
+                previews.save(thumbnail, id: id, width: width, height: height, original: pngURL)
+                guard publish(manifest) else { return }
                 onPersistedToDisk?(id, pngURL)
             }
         }
@@ -129,8 +145,9 @@ final class SnipHistoryDiskStore: Sendable {
 
     func clearAll() {
         pendingImages.withLock { $0.removeAll() }
-        ioQueue.async { [directoryURL, startup] in
+        ioQueue.async { [directoryURL, startup, previews] in
             startup.withLock { $0 = nil }
+            previews.retain([])
             guard Self.verifyExistingSecureDirectory(at: directoryURL) else { return }
             Self.removeAllChildren(in: directoryURL)
         }
@@ -184,47 +201,15 @@ final class SnipHistoryDiskStore: Sendable {
                     }
 
                     let pngURL = directoryURL.appendingPathComponent("\(record.id.uuidString).png")
-                    guard let pngData = Self.readPrivateRegularFile(at: pngURL, maxBytes: ClipboardStore.maxDecodeFileBytes) else {
+                    guard let image = previews.resolve(record, original: pngURL) else {
                         needsCleanup = true
                         return
                     }
-
-                    let resolvedWidth: Int
-                    let resolvedHeight: Int
-                    let resolvedThumbnail: CGImage
-                    let resolvedFingerprint: ImageFingerprint
-
-                    if let cachedFingerprint = record.fingerprint,
-                       let inspected = ClipboardStore.inspectAndMakeThumbnail(from: pngData, maxPixelDimension: 160),
-                       cachedFingerprint.pixelWidth == inspected.pixelWidth,
-                       cachedFingerprint.pixelHeight == inspected.pixelHeight
-                    {
-                        if let fastThumbnail = inspected.thumbnail {
-                            resolvedWidth = inspected.pixelWidth
-                            resolvedHeight = inspected.pixelHeight
-                            resolvedThumbnail = fastThumbnail
-                            resolvedFingerprint = cachedFingerprint
-                        } else if let (decodedFull, _) = ClipboardStore.decode(pngData) {
-                            resolvedWidth = inspected.pixelWidth
-                            resolvedHeight = inspected.pixelHeight
-                            resolvedThumbnail = SnipHistoryEntry.makeThumbnail(from: decodedFull, maxPixelDimension: 160)
-                            resolvedFingerprint = cachedFingerprint
-                        } else {
-                            needsCleanup = true
-                            return
-                        }
-                    } else if let (decodedFull, _) = ClipboardStore.decode(pngData) {
-                        resolvedWidth = decodedFull.width
-                        resolvedHeight = decodedFull.height
-                        resolvedThumbnail = SnipHistoryEntry.makeThumbnail(from: decodedFull, maxPixelDimension: 160)
-                        resolvedFingerprint = ImageFingerprint(image: decodedFull)
-                        // Persist upgraded width/height/fingerprint into index.json for fast subsequent starts.
-                        needsCleanup = true
-                    } else {
-                        needsCleanup = true
-                        return
-                    }
-
+                    needsCleanup = needsCleanup || image.needsUpdate
+                    let resolvedThumbnail = image.thumbnail
+                    let resolvedFingerprint = image.fingerprint
+                    let resolvedWidth = resolvedFingerprint.pixelWidth
+                    let resolvedHeight = resolvedFingerprint.pixelHeight
                     let residentBytes = ClipboardStore.estimatedDiskBackedMemoryBytes(thumbnail: resolvedThumbnail)
                     let (nextTotalBytes, overflow) = totalMemoryBytes.addingReportingOverflow(residentBytes)
                     if !entries.isEmpty, maxTotalMemoryBytes > 0, (overflow || nextTotalBytes > maxTotalMemoryBytes) {
@@ -273,7 +258,12 @@ final class SnipHistoryDiskStore: Sendable {
                 }
             }
 
-            if needsCleanup { publish(validRecords) }
+            if needsCleanup {
+                publish(validRecords)
+            } else {
+                // A prior crash can leave a new original or preview without a committed record.
+                pruneFiles(keeping: previews.attachVersions(to: validRecords))
+            }
             if !validRecords.isEmpty {
                 let initial = Startup(records: validRecords, capacity: maxCount)
                 startup.withLock { $0 = initial }
@@ -347,7 +337,9 @@ final class SnipHistoryDiskStore: Sendable {
     }
 
     private static func isExistingRegularUserFile(at url: URL) -> Bool {
-        PrivateFileSecurity.isOwnedRegularFile(at: url, requireMode: 0o600, requireNonEmpty: true)
+        PrivateFileSecurity.isOwnedRegularFile(
+            at: url, requireMode: 0o600, requireNonEmpty: true, allowHardLinks: false
+        )
     }
 
     private static func writePrivateFileAtomically(_ data: Data, to destinationURL: URL) -> Bool {

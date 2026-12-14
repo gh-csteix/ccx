@@ -369,7 +369,7 @@ extension ClipboardStore {
         return (thumbnail, propWidth, propHeight)
     }
 
-    private nonisolated static func isSafeImageSize(width: Int, height: Int) -> Bool {
+    nonisolated static func isSafeImageSize(width: Int, height: Int) -> Bool {
         guard width > 0, height > 0,
               width <= maxDecodeDimension,
               height <= maxDecodeDimension

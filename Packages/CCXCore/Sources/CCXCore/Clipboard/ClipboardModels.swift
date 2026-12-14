@@ -55,6 +55,8 @@ struct SnipHistoryManifestRecord: Codable, Sendable {
     let pixelWidth: Int?
     let pixelHeight: Int?
     let fingerprint: ImageFingerprint?
+    /// An optional cache hint. Older builds ignore it and can always read the original PNG.
+    var previewVersion: String?
 
     init(
         id: UUID,
@@ -72,6 +74,19 @@ struct SnipHistoryManifestRecord: Codable, Sendable {
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
         self.fingerprint = fingerprint
+    }
+
+    // A malformed optional optimization must not invalidate any original screenshots.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        timestamp = try values.decode(Date.self, forKey: .timestamp)
+        scale = try values.decode(CGFloat.self, forKey: .scale)
+        screenRect = try values.decode(CGRect.self, forKey: .screenRect)
+        pixelWidth = try? values.decode(Int.self, forKey: .pixelWidth)
+        pixelHeight = try? values.decode(Int.self, forKey: .pixelHeight)
+        fingerprint = try? values.decode(ImageFingerprint.self, forKey: .fingerprint)
+        previewVersion = try? values.decode(String.self, forKey: .previewVersion)
     }
 }
 
