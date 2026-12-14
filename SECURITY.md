@@ -77,8 +77,8 @@ When enabled, the updater uses an ephemeral HTTPS session, a fixed `CCX-Updater`
 credential or URL cache storage. GitHub can see the source IP and requested release paths. Requests contain
 no screenshots, recognized text, file paths from the user's Mac, clipboard contents or recordings.
 
-1. **Source.** The initial metadata request uses `lizhichaox/ccx` for compatibility. `AppUpdateURLPolicy` accepts
-   the latest-release API paths for that name, `gh-csteix/ccx` and repository ID `1467289876`. It checks request,
+1. **Source.** Update checks and release links use `gh-csteix/ccx` directly. `AppUpdateURLPolicy` accepts
+   the latest-release API paths for that name, the previous `lizhichaox/ccx` and repository ID `1467289876`. It checks request,
    redirect and response URLs against the allowed GitHub hosts and paths. Redirects are limited to five.
    Asset and manifest fetches cannot redirect to the API. An invalid local version disables updates.
    Only newer versions qualify.

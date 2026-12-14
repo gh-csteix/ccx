@@ -2,8 +2,7 @@ import Foundation
 
 /// Enforces strict HTTPS host and path allowlisting for GitHub Releases metadata and downloads.
 public enum AppUpdateURLPolicy {
-    // The bridge build still starts at the current owner. Switch this only after the transfer.
-    private static let primaryRepository = "lizhichaox/ccx"
+    private static let primaryRepository = "gh-csteix/ccx"
     public static let latestReleaseAPIURL = URL(string: "https://api.github.com/repos/\(primaryRepository)/releases/latest")!
     public static let releasesPageURL = URL(string: "https://github.com/\(primaryRepository)/releases/latest")!
     public static let releasesIndexURL = URL(string: "https://github.com/\(primaryRepository)/releases")!
@@ -16,7 +15,8 @@ public enum AppUpdateURLPolicy {
         "github-releases.githubusercontent.com",
     ]
 
-    private static let repositories = ["lizhichaox/ccx", "gh-csteix/ccx"]
+    // Keep the previous owner for release links issued before the transfer.
+    private static let repositories = [primaryRepository, "lizhichaox/ccx"]
     // An API redirect may use the stable numeric repository ID. Only permit the latest release.
     private static let latestReleasePaths = Set(
         repositories.map { "/repos/\($0)/releases/latest" } + ["/repositories/1467289876/releases/latest"]

@@ -373,9 +373,7 @@ final class UpdaterHardeningTests: XCTestCase {
     }
 
     func testTightenedURLPolicyAndSessionDelegateDeinitFDClosure() {
-        // The bridge build starts at the original repository before following a transfer.
-        let validAPI = URL(string: "https://api.github.com/repos/lizhichaox/ccx/releases/latest")!
-        XCTAssertEqual(AppUpdateURLPolicy.latestReleaseAPIURL, validAPI)
+        let validAPI = AppUpdateURLPolicy.latestReleaseAPIURL
         XCTAssertTrue(AppUpdateURLPolicy.isAllowedDownloadURL(validAPI))
         XCTAssertTrue(AppUpdateURLPolicy.isAllowedGitHubAPIURL(validAPI))
         XCTAssertTrue(URLSessionAppUpdateTransport.isAllowedRequestURL(validAPI, destinationURL: nil, allowGitHubAPIHost: true))

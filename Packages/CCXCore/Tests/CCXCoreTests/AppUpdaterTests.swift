@@ -271,6 +271,13 @@ final class AppUpdaterTests: XCTestCase {
         XCTAssertNotNil(info.publishedAt)
     }
 
+    func testUpdateEntryPointsUseCurrentRepositoryWithoutRedirects() {
+        let releases = "https://github.com/gh-csteix/ccx/releases"
+        XCTAssertEqual(AppUpdateURLPolicy.latestReleaseAPIURL.absoluteString,
+                       "https://api.github.com/repos/gh-csteix/ccx/releases/latest")
+        XCTAssertEqual(AppUpdateURLPolicy.releasesPageURL.absoluteString, "\(releases)/latest")
+    }
+
     func testRepositoryTransferSupportsBothReleaseOwnersAndPinnedAPIRedirect() throws {
         for owner in ["lizhichaox", "gh-csteix"] {
             let root = "https://github.com/\(owner)/ccx/releases"

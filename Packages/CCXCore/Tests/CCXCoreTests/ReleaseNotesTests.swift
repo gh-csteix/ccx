@@ -127,7 +127,7 @@ final class ReleaseNotesTests: XCTestCase {
     func testReleasesIndexURLPointsToOfficialGitHubReleases() {
         XCTAssertEqual(
             AppUpdateURLPolicy.releasesIndexURL.absoluteString,
-            "https://github.com/lizhichaox/ccx/releases"
+            "https://github.com/gh-csteix/ccx/releases"
         )
     }
 }
