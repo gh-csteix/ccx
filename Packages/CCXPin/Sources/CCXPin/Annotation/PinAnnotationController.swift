@@ -58,6 +58,7 @@ final class PinAnnotationController: NSObject {
     let document = AnnotationDocument()
     private var liveBaseImage: CGImage?
     private var compressedBaseImagePNG: Data?
+    private var pendingCompaction: PinImageCompression?
     private var baseImageScale: CGFloat
     var baseImage: CGImage? { liveBaseImage }
     private(set) var isToolbarVisible = false
@@ -124,6 +125,7 @@ final class PinAnnotationController: NSObject {
     // MARK: - Session Lifecycle
 
     func replaceBaseImage(_ newBaseImage: CGImage, scale: CGFloat? = nil) {
+        pendingCompaction = nil
         liveBaseImage = newBaseImage
         compressedBaseImagePNG = nil
         if let scale {
@@ -142,6 +144,7 @@ final class PinAnnotationController: NSObject {
         initialTool: AnnotationTool = .select,
         fallbackBaseImage: CGImage? = nil
     ) {
+        pendingCompaction = nil
         _ = ensureLiveBaseImage(fallback: fallbackBaseImage)
         hostPanel = panel
         hostContentView = contentView
@@ -270,6 +273,7 @@ final class PinAnnotationController: NSObject {
 
     /// Lightweight teardown when the owning `PinPanel` is closing (no wasted full-res bake).
     func teardownForClose(on panel: PinPanel) {
+        pendingCompaction = nil
         let shouldResetCursor = !isCursorOverridePaused && lastCursor != nil
         if isEditingText {
             cancelInlineTextEditor(in: hostContentView)
@@ -557,6 +561,18 @@ final class PinAnnotationController: NSObject {
 
     private func compactBaseImage() {
         guard let image = liveBaseImage else { return }
+        let job = PinImageCompression(image, scale: baseImageScale)
+        if job.shouldDefer, encodeBaseImagePNGForTesting == nil {
+            pendingCompaction = job
+            job.start { [weak self] job, data in
+                guard let self, self.pendingCompaction === job else { return }
+                self.pendingCompaction = nil
+                guard !self.isToolbarVisible, self.liveBaseImage === job.image, let data, !data.isEmpty else { return }
+                self.compressedBaseImagePNG = data
+                self.liveBaseImage = nil
+            }
+            return
+        }
         let encoder = encodeBaseImagePNGForTesting ?? ClipboardStore.encodePNG
         if let pngData = encoder(image, baseImageScale), !pngData.isEmpty {
             compressedBaseImagePNG = pngData

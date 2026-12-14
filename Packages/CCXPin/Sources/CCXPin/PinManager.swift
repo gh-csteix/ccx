@@ -1,7 +1,6 @@
 import AppKit
 import CCXAnnotate
 import CCXCore
-import ImageIO
 
 /// Outcome when triggering the smart Pin action (newest unpinned item first, no duplicates).
 public enum PinNextOutcome: Equatable, Sendable {
@@ -23,26 +22,6 @@ public enum PinTileStatus: Equatable, Sendable {
 public final class PinManager {
     public static let maxActivePins = 64
 
-    private enum ClosedPinPayload {
-        case compressedPNG(Data, scale: CGFloat)
-        case text(String)
-        case color(CCXColorSample)
-
-        var compressedBytes: Int {
-            switch self {
-            case let .compressedPNG(data, _): data.count
-            case .text, .color: 0
-            }
-        }
-    }
-
-    private struct ClosedPinSnapshot {
-        let payload: ClosedPinPayload
-        let frame: CGRect
-        let state: PinState
-        let contentIdentity: PinContentIdentity
-    }
-
     public static let maxClosedPinHistory = 5
     public static let maxClosedPinSnapshotBytes = 16 * 1024 * 1024
     public static let maxClosedPinHistoryBytes = 48 * 1024 * 1024
@@ -52,17 +31,21 @@ public final class PinManager {
     public private(set) var panels: [PinPanel] = []
     public private(set) var arePinsHidden = false
     public private(set) var lastAnnotationStyle = AnnotationStyle()
-    private var closedPins: [ClosedPinSnapshot] = []
-    internal var maxClosedPinSnapshotBytesLimit = PinManager.maxClosedPinSnapshotBytes
-    internal var maxClosedPinHistoryBytesLimit = PinManager.maxClosedPinHistoryBytes
-    internal private(set) var closedImageSnapshotEncodeCountForTesting = 0
+    let closedPins = ClosedPinHistory()
+    var maxClosedPinSnapshotBytesLimit: Int {
+        get { closedPins.snapshotLimit }
+        set { closedPins.snapshotLimit = newValue }
+    }
+    var maxClosedPinHistoryBytesLimit: Int {
+        get { closedPins.totalLimit }
+        set { closedPins.totalLimit = newValue }
+    }
+    var closedImageSnapshotEncodeCountForTesting: Int { closedPins.encodeCount }
 
     public var pinCount: Int { panels.count }
     public var closedPinCount: Int { closedPins.count }
-    public var closedPinCompressedBytes: Int {
-        closedPins.reduce(0) { $0 + $1.payload.compressedBytes }
-    }
-    public var canReopenClosedPin: Bool { !closedPins.isEmpty }
+    public var closedPinCompressedBytes: Int { closedPins.compressedBytes }
+    public var canReopenClosedPin: Bool { closedPins.count > 0 }
     public var clickThroughPinCount: Int {
         panels.reduce(0) { $0 + ($1.state.isClickThrough ? 1 : 0) }
     }
@@ -94,6 +77,7 @@ public final class PinManager {
         self.clipboardStore = clipboardStore
         let observer = ScreenParametersObserver()
         self.screenObserver = observer
+        closedPins.onEviction = { [weak self] in self?.onClosedPinHistoryChanged?() }
         observer.onScreensChanged = { [weak self] in
             self?.rescueOffScreenPanels()
         }
@@ -407,7 +391,7 @@ public final class PinManager {
         var droppedInvalid = false
         while let snapshot = closedPins.last {
             if let existing = existingPanel(matching: snapshot.contentIdentity) {
-                _ = closedPins.popLast()
+                closedPins.removeLast()
                 revealExistingPanel(existing)
                 onClosedPinHistoryChanged?()
                 return true
@@ -418,8 +402,8 @@ public final class PinManager {
                 }
                 return false
             }
-            _ = closedPins.popLast()
-            guard let decodedContent = decodeClosedContent(from: snapshot.payload),
+            closedPins.removeLast()
+            guard let decodedContent = closedPins.content(of: snapshot),
                   let safeContent = Self.sanitize(decodedContent)
             else {
                 droppedInvalid = true
@@ -453,7 +437,7 @@ public final class PinManager {
 
     /// Clears all snapshots stored for reopening closed pins.
     public func clearClosedPinHistory() {
-        guard !closedPins.isEmpty else { return }
+        guard closedPins.count > 0 else { return }
         closedPins.removeAll()
         onClosedPinHistoryChanged?()
         notifyPinsChanged()
@@ -538,90 +522,9 @@ public final class PinManager {
         notifyPinsChanged()
     }
 
-    private func encodeClosedPayload(from content: PinContent) -> ClosedPinPayload? {
-        switch content {
-        case let .image(image, scale):
-            let safeScale = PinLayout.sanitizedScale(scale)
-            let perSnapshotCap = max(0, maxClosedPinSnapshotBytesLimit)
-            let totalBudget = max(0, maxClosedPinHistoryBytesLimit)
-            guard perSnapshotCap > 0, totalBudget > 0 else { return nil }
-            closedImageSnapshotEncodeCountForTesting += 1
-            guard let pngData = ClipboardStore.encodePNG(image, scale: safeScale),
-                  !pngData.isEmpty,
-                  pngData.count <= perSnapshotCap,
-                  pngData.count <= totalBudget
-            else {
-                return nil
-            }
-            return .compressedPNG(pngData, scale: safeScale)
-        case let .text(string):
-            return .text(string)
-        case let .color(sample):
-            return .color(sample)
-        }
-    }
-
-    private func decodeClosedContent(from payload: ClosedPinPayload) -> PinContent? {
-        switch payload {
-        case let .compressedPNG(pngData, scale):
-            let maxBytes = max(Self.maxClosedPinSnapshotBytes, maxClosedPinSnapshotBytesLimit)
-            guard let image = Self.decodePNG(pngData, maxBytes: maxBytes) else { return nil }
-            return .image(image, scale: scale)
-        case let .text(string):
-            return .text(string)
-        case let .color(sample):
-            return .color(sample)
-        }
-    }
-
-    private static func decodePNG(_ data: Data, maxBytes: Int) -> CGImage? {
-        guard !data.isEmpty, data.count <= maxBytes else { return nil }
-        let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        guard let source = CGImageSourceCreateWithData(data as CFData, options),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let propWidth = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue,
-              let propHeight = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue,
-              isSafeDecodedImageSize(width: propWidth, height: propHeight),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, options),
-              isSafeDecodedImageSize(width: image.width, height: image.height)
-        else {
-            return nil
-        }
-        return image
-    }
-
-    private static func isSafeDecodedImageSize(width: Int, height: Int) -> Bool {
-        guard width > 0, height > 0,
-              width <= PinLayout.maxImagePixelDimension,
-              height <= PinLayout.maxImagePixelDimension
-        else { return false }
-        let (pixels, overflow) = width.multipliedReportingOverflow(by: height)
-        return !overflow && pixels <= PinLayout.maxImagePixelCount
-    }
-
-    @discardableResult
     private func recordClosedSnapshot(from panel: PinPanel) -> Bool {
-        guard let safeContent = Self.sanitize(panel.content),
-              let payload = encodeClosedPayload(from: safeContent)
-        else { return false }
-        var savedState = panel.state
-        savedState.isClickThrough = false
-        let snapshot = ClosedPinSnapshot(
-            payload: payload,
-            frame: panel.frame,
-            state: savedState,
-            contentIdentity: panel.contentIdentity
-        )
-        closedPins.append(snapshot)
-        if closedPins.count > Self.maxClosedPinHistory {
-            closedPins.removeFirst(closedPins.count - Self.maxClosedPinHistory)
-        }
-        let totalBudget = max(0, maxClosedPinHistoryBytesLimit)
-        while closedPinCompressedBytes > totalBudget,
-              let oldestImageIndex = closedPins.firstIndex(where: { $0.payload.compressedBytes > 0 }) {
-            closedPins.remove(at: oldestImageIndex)
-        }
-        return true
+        guard let safeContent = Self.sanitize(panel.content) else { return false }
+        return closedPins.append(safeContent, frame: panel.frame, state: panel.state, identity: panel.contentIdentity)
     }
 
     private func panelDidClose(_ panel: PinPanel) {

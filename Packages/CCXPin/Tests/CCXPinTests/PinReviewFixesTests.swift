@@ -200,6 +200,102 @@ final class PinReviewFixesTests: XCTestCase {
         XCTAssertLessThanOrEqual(cheatSheet.frame.maxY, narrowScreen.maxY)
     }
 
+    /// Drain the serial queue and its main-thread completions without relying on timing.
+    private func finishPendingCompression() async throws {
+        let sentinel = PinImageCompression(try makePatternImage(width: 8, height: 8), scale: 1)
+        await withCheckedContinuation { continuation in
+            sentinel.start { _, _ in continuation.resume() }
+        }
+        withExtendedLifetime(sentinel) {}
+    }
+
+    func testLargeClosedPinsReopenInOrderBeforeAndAfterCompression() async throws {
+        let manager = PinManager(clipboardStore: makeStore().0)
+        defer { manager.closeAllPins() }
+        var identities: [PinContentIdentity] = []
+        for index in 0..<3 {
+            let image = try makePatternImage(width: 1200, height: 800, seed: UInt8(index))
+            let id = PinContentIdentity.image(ImageFingerprint(image: image))
+            identities.append(id)
+            XCTAssertTrue(manager.pin(
+                content: .image(image, scale: 2),
+                at: CGRect(x: 100, y: 100, width: 600, height: 400),
+                contentIdentity: id
+            ))
+        }
+        manager.closeAllPins()
+        XCTAssertGreaterThan(manager.closedPins.pendingBytes, 0)
+        XCTAssertEqual(manager.closedPinCompressedBytes, 0)
+        XCTAssertTrue(manager.reopenLastClosedPin())
+        XCTAssertTrue(manager.panels.last?.contentIdentity.matches(identities[2]) == true)
+        try await finishPendingCompression()
+        XCTAssertEqual(manager.closedPins.pendingBytes, 0)
+        XCTAssertEqual(manager.closedPinCount, 2)
+        XCTAssertGreaterThan(manager.closedPinCompressedBytes, 0)
+        XCTAssertTrue(manager.reopenLastClosedPin())
+        XCTAssertTrue(manager.panels.last?.contentIdentity.matches(identities[1]) == true)
+
+        manager.closeAllPins()
+        XCTAssertGreaterThan(manager.closedPins.pendingBytes, 0)
+        manager.clearClosedPinHistory()
+        try await finishPendingCompression()
+        XCTAssertEqual(manager.closedPinCount, 0)
+        XCTAssertEqual(manager.closedPins.pendingBytes, 0)
+        XCTAssertFalse(manager.reopenLastClosedPin())
+    }
+
+    func testPendingCompressionBudgetAndOversizedResultsKeepTextPins() async throws {
+        let manager = PinManager(clipboardStore: makeStore().0)
+        defer { manager.closeAllPins() }
+        let frame = CGRect(x: 100, y: 100, width: 600, height: 400)
+        manager.closedPins.pendingLimit = 1
+        manager.maxClosedPinSnapshotBytesLimit = 1
+        XCTAssertTrue(manager.pin(content: .text("keep"), at: frame))
+        for index in 0..<3 {
+            let image = try makePatternImage(width: 1200, height: 800, seed: UInt8(index))
+            XCTAssertTrue(manager.pin(content: .image(image, scale: 2), at: frame))
+        }
+        manager.closeAllPins()
+        XCTAssertEqual(manager.closedPinCount, 2)
+        var updates = 0
+        manager.onClosedPinHistoryChanged = { updates += 1 }
+        try await finishPendingCompression()
+        XCTAssertEqual(manager.closedPinCount, 1)
+        XCTAssertEqual(updates, 1)
+        XCTAssertTrue(manager.reopenLastClosedPin())
+        guard case let .text(text)? = manager.panels.last?.content else { return XCTFail("Expected text") }
+        XCTAssertEqual(text, "keep")
+    }
+
+    func testLargeAnnotationReopeningCancelsOnlyTheOldCompaction() async throws {
+        let manager = PinManager(clipboardStore: makeStore().0)
+        defer { manager.closeAllPins() }
+        let image = try makePatternImage(width: 1200, height: 800, seed: 7)
+        XCTAssertTrue(manager.pin(content: .image(image, scale: 2), at: CGRect(x: 50, y: 50, width: 600, height: 400)))
+        let panel = try XCTUnwrap(manager.panels.first)
+        panel.showAnnotationToolbar()
+        let document = try XCTUnwrap(panel.annotationDocumentForTesting)
+        document.commit(AnnotationItem(
+            kind: .counter(center: CGPoint(x: 40, y: 40), number: 1),
+            style: AnnotationStyle()
+        ))
+        panel.closeToolbar(commit: true)
+        XCTAssertTrue(panel.hasUncompressedAnnotationBaseImageForTesting)
+        panel.showAnnotationToolbar()
+        try await finishPendingCompression()
+        XCTAssertTrue(panel.hasUncompressedAnnotationBaseImageForTesting)
+        XCTAssertEqual(panel.compressedAnnotationBaseImageBytesForTesting, 0)
+        XCTAssertEqual(panel.annotationDocumentForTesting?.items.count, 1)
+
+        panel.closeToolbar(commit: true)
+        try await finishPendingCompression()
+        XCTAssertFalse(panel.hasUncompressedAnnotationBaseImageForTesting)
+        XCTAssertGreaterThan(panel.compressedAnnotationBaseImageBytesForTesting, 0)
+        panel.showAnnotationToolbar()
+        XCTAssertTrue(panel.hasUncompressedAnnotationBaseImageForTesting)
+        XCTAssertEqual(panel.annotationDocumentForTesting?.items.count, 1)
+    }
+
     // MARK: - P1: Annotation Memory Reclamation, Undo Trimming & PNG Compaction
 
     func testAnnotationMemoryReclamationUndoTrimmingPNGCompactionAndFallback() throws {
