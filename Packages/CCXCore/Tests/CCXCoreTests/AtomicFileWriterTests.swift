@@ -200,3 +200,35 @@ final class AtomicFileWriterTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: externalTarget), Data("keep-me".utf8))
     }
 }
+
+extension AtomicFileWriterTests {
+    func testNewAndReplacementSnipsStayOwnerOnlyInSharedDirectories() throws {
+        let directory = try makeTempDir()
+        XCTAssertEqual(chmod(directory.path, 0o755), 0)
+        let payload = Data("local image".utf8)
+        let quick = try ClipboardStore.writePNGDataExclusively(payload, in: directory, stem: "Quick")
+        XCTAssertTrue(PrivateFileSecurity.isOwnedRegularFile(at: quick, requireMode: 0o600))
+        let saved = directory.appendingPathComponent("save.png")
+        try ClipboardStore.writePNGDataAtomically(payload, to: saved)
+        XCTAssertTrue(PrivateFileSecurity.isOwnedRegularFile(at: saved, requireMode: 0o600))
+        XCTAssertEqual(chmod(saved.path, 0o644), 0)
+        try ClipboardStore.writePNGDataAtomically(Data("replacement".utf8), to: saved)
+        XCTAssertTrue(PrivateFileSecurity.isOwnedRegularFile(at: saved, requireMode: 0o600))
+        XCTAssertEqual(try Data(contentsOf: saved), Data("replacement".utf8))
+        var attributes = stat()
+        XCTAssertEqual(lstat(directory.path, &attributes), 0)
+        XCTAssertEqual(attributes.st_mode & 0o777, 0o755)
+    }
+
+    func testReplacingPublicFileWithRecordingKeepsPrivateSourcePermissions() throws {
+        let directory = try makeTempDir()
+        let input = directory.appendingPathComponent("input.mov")
+        let existing = directory.appendingPathComponent("existing.mov")
+        XCTAssertTrue(PrivateFileSecurity.writePrivateRegularFileAtomically(Data("recording".utf8), to: input))
+        try Data("old".utf8).write(to: existing)
+        XCTAssertEqual(chmod(existing.path, 0o644), 0)
+        try AtomicFileWriter.moveFileAtomically(from: input, to: existing)
+        XCTAssertTrue(PrivateFileSecurity.isOwnedRegularFile(at: existing, requireMode: 0o600))
+        XCTAssertEqual(try Data(contentsOf: existing), Data("recording".utf8))
+    }
+}

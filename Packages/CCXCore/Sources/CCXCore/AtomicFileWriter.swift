@@ -45,23 +45,9 @@ public enum AtomicFileWriter {
     /// Atomically writes `data` to `url`, refusing symlinks and non-regular existing destinations
     /// while preserving any existing file if writing fails.
     public static func writeDataAtomically(_ data: Data, to url: URL) throws {
-        guard url.isFileURL else {
+        guard PrivateFileSecurity.writePrivateRegularFileAtomically(data, to: url) else {
             throw CocoaError(.fileWriteNoPermission)
         }
-        let path = normalizedPath(url.path)
-        guard !path.isEmpty else {
-            throw CocoaError(.fileWriteNoPermission)
-        }
-        var st = stat()
-        if Darwin.lstat(path, &st) == 0 {
-            guard (st.st_mode & S_IFMT) == S_IFREG else {
-                throw CocoaError(.fileWriteNoPermission)
-            }
-        } else if errno != ENOENT {
-            throw mapPOSIXWriteError(errno)
-        }
-        let normalizedURL = URL(fileURLWithPath: path, isDirectory: false)
-        try data.write(to: normalizedURL, options: .atomic)
     }
 
     /// Atomically creates a new unique file inside `directory` without ever overwriting existing files
@@ -83,17 +69,14 @@ public enum AtomicFileWriter {
         guard !dirPath.isEmpty else {
             throw CocoaError(.fileWriteNoPermission)
         }
-        var dirStat = stat()
-        guard Darwin.lstat(dirPath, &dirStat) == 0,
-              (dirStat.st_mode & S_IFMT) == S_IFDIR
-        else {
-            throw CocoaError(.fileWriteNoPermission)
-        }
-
         let dirURL = URL(fileURLWithPath: dirPath, isDirectory: true)
         let tempURL = dirURL.appendingPathComponent(".ccx-save-\(UUID().uuidString).tmp", isDirectory: false)
-        let tempPath = tempURL.path
-        let fd = Darwin.open(tempPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
+        guard let (parentFD, tempName) = PrivateFileSecurity.openParentDirectory(for: tempURL) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        defer { _ = Darwin.close(parentFD) }
+        let flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
+        let fd = Darwin.openat(parentFD, tempName, flags, 0o600)
         guard fd >= 0 else {
             throw mapPOSIXWriteError(errno)
         }
@@ -101,7 +84,7 @@ public enum AtomicFileWriter {
         var movedTemp = false
         defer {
             if !movedTemp {
-                _ = Darwin.unlink(tempPath)
+                _ = Darwin.unlinkat(parentFD, tempName, 0)
             }
         }
 
@@ -132,9 +115,8 @@ public enum AtomicFileWriter {
             }
 
             let candidateURL = dirURL.appendingPathComponent(candidateName, isDirectory: false)
-            let candidatePath = candidateURL.path
 
-            if Darwin.renamex_np(tempPath, candidatePath, UInt32(RENAME_EXCL)) == 0 {
+            if Darwin.renameatx_np(parentFD, tempName, parentFD, candidateName, UInt32(RENAME_EXCL)) == 0 {
                 movedTemp = true
                 return candidateURL
             }
@@ -144,8 +126,8 @@ public enum AtomicFileWriter {
                 continue
             }
             if err == ENOTSUP || err == EOPNOTSUPP || err == EINVAL {
-                if Darwin.link(tempPath, candidatePath) == 0 {
-                    _ = Darwin.unlink(tempPath)
+                if Darwin.linkat(parentFD, tempName, parentFD, candidateName, 0) == 0 {
+                    _ = Darwin.unlinkat(parentFD, tempName, 0)
                     movedTemp = true
                     return candidateURL
                 }
@@ -154,7 +136,7 @@ public enum AtomicFileWriter {
                     continue
                 }
                 // Volumes without hard-link support (e.g. FAT32/exFAT): exclusive create directly.
-                let directFD = Darwin.open(candidatePath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o644)
+                let directFD = Darwin.openat(parentFD, candidateName, flags, 0o600)
                 if directFD >= 0 {
                     let directWrite = writeAllBytes(data, to: directFD)
                     let directClose = Darwin.close(directFD)
@@ -162,7 +144,7 @@ public enum AtomicFileWriter {
                     if directWrite.succeeded && directClose == 0 {
                         return candidateURL
                     }
-                    _ = Darwin.unlink(candidatePath)
+                    _ = Darwin.unlinkat(parentFD, candidateName, 0)
                     throw mapPOSIXWriteError(directWrite.succeeded ? directCloseErrno : directWrite.errorCode)
                 }
                 if errno == EEXIST {
@@ -201,7 +183,8 @@ public enum AtomicFileWriter {
         if Darwin.lstat(normalizedSourcePath, &sourceStat) != 0 {
             throw errno == ENOENT ? CocoaError(.fileNoSuchFile) : CocoaError(.fileWriteNoPermission)
         }
-        guard (sourceStat.st_mode & S_IFMT) == S_IFREG else {
+        guard (sourceStat.st_mode & S_IFMT) == S_IFREG,
+              PrivateFileSecurity.restrictRegularFilePermissions(at: sourceURL) else {
             throw CocoaError(.fileWriteNoPermission)
         }
 
@@ -310,7 +293,8 @@ public enum AtomicFileWriter {
         if Darwin.lstat(normalizedSourcePath, &sourceStat) != 0 {
             throw errno == ENOENT ? CocoaError(.fileNoSuchFile) : CocoaError(.fileWriteNoPermission)
         }
-        guard (sourceStat.st_mode & S_IFMT) == S_IFREG else {
+        guard (sourceStat.st_mode & S_IFMT) == S_IFREG,
+              PrivateFileSecurity.restrictRegularFilePermissions(at: sourceURL) else {
             throw CocoaError(.fileWriteNoPermission)
         }
 
@@ -327,7 +311,7 @@ public enum AtomicFileWriter {
 
         if destinationExists {
             do {
-                _ = try fm.replaceItemAt(normalizedDestURL, withItemAt: normalizedSourceURL)
+                _ = try fm.replaceItemAt(normalizedDestURL, withItemAt: normalizedSourceURL, options: .usingNewMetadataOnly)
                 return
             } catch {
                 // Cross-volume replace falls back to staging a sibling temp file in the
@@ -343,7 +327,7 @@ public enum AtomicFileWriter {
         do {
             try fm.copyItem(at: normalizedSourceURL, to: siblingTemp)
             if try existingRegularDestinationStat(atPath: normalizedDestPath) != nil {
-                _ = try fm.replaceItemAt(normalizedDestURL, withItemAt: siblingTemp)
+                _ = try fm.replaceItemAt(normalizedDestURL, withItemAt: siblingTemp, options: .usingNewMetadataOnly)
             } else {
                 try fm.moveItem(at: siblingTemp, to: normalizedDestURL)
             }
