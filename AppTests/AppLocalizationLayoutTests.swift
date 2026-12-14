@@ -35,6 +35,33 @@ final class AppLocalizationLayoutTests: XCTestCase {
         }
     }
 
+    func testResourceGuideTranslationsFitAllHistoryAndUpdateModes() throws {
+        let font = NSFont.systemFont(ofSize: 10.5)
+        for policy in SnipHistoryRetention.allCases {
+            let snapshot = ResourceUsageSnapshot(retentionPolicy: policy)
+            for mode in AppUpdateMode.allCases {
+                func labels(in language: CCXLanguage) throws -> [String] {
+                    try CCXL10n.withLanguageForTesting(language) {
+                        let rows = snapshot.guideItems(automaticallyChecksForUpdates: mode.automaticallyChecks)
+                        let idle = try XCTUnwrap(rows.first { $0.kind == .idle })
+                        let subtitle = ResourceUsageSnapshot.headerSubtitle
+                        XCTAssertLessThanOrEqual(measureWidth(subtitle, font: font), 180)
+                        XCTAssertLessThanOrEqual(measureWidth(idle.badge, font: font), 110)
+                        for row in rows {
+                            XCTAssertLessThanOrEqual(measureWidth(row.detail, font: font), 290)
+                        }
+                        return [subtitle, idle.badge] + rows.map(\.detail)
+                    }
+                }
+                let english = try labels(in: .en)
+                let chinese = try labels(in: .zhHans)
+                for (first, second) in zip(english, chinese) {
+                    XCTAssertNotEqual(first, second, "Missing translation for \(policy) / \(mode)")
+                }
+            }
+        }
+    }
+
     private func findFirstSubview<T: NSView>(
         ofType type: T.Type,
         in view: NSView,

@@ -70,7 +70,7 @@ public struct ResourceUsageSnapshot: Equatable, Sendable {
     }
 
     public static var headerSubtitle: String {
-        CCXL10n.text("~0% idle CPU · Bounded cache", zh: "待机近 0% CPU · 缓存有上限")
+        CCXL10n.resource("On-demand capture · Local cache", table: "ResourceUsage")
     }
 
     public static func headerTooltip(isExpanded: Bool) -> String {
@@ -87,58 +87,21 @@ public struct ResourceUsageSnapshot: Equatable, Sendable {
         )
         let cacheBadge = CCXL10n.text("\(formattedDiskCache) cache", zh: "缓存 \(formattedDiskCache)")
         let memoryDetail: String = switch retentionPolicy {
-        case .clearOnQuit:
-            CCXL10n.text(
-                "RAM-only history (Clear on Quit); 5 closed pins.",
-                zh: "退出清理仅存内存不落盘；保留 5 枚关闭贴图。"
-            )
-        case .disabled:
-            CCXL10n.text(
-                "History off; up to 5 closed pins kept to reopen.",
-                zh: "已停用截屏历史；保留最近 5 枚关闭贴图可恢复。"
-            )
-        case .clearAfter24Hours:
-            CCXL10n.text(
-                "Disk-backed lazy snips (24h auto-prune); 5 pins.",
-                zh: "历史落盘按需加载（24h 自动清理）；5 枚贴图。"
-            )
-        case .keep20, nil:
-            CCXL10n.text(
-                "Disk-backed lazy snips; RAM-only on Quit; 5 pins.",
-                zh: "历史落盘按需加载，退出清理仅存内存；5 枚关闭贴图。"
-            )
+        case .clearOnQuit: "RAM-only history · Reopen up to 5 closed pins"
+        case .disabled: "History off · Reopen up to 5 closed pins"
+        case .clearAfter24Hours: "24h disk history · Reopen up to 5 closed pins"
+        case .keep20, nil: "On-disk history · Reopen up to 5 closed pins"
         }
+        // Manual and Offline share a scheduling policy. Neither implies a live traffic measurement.
         let storageDetail: String = switch retentionPolicy {
-        case .clearOnQuit:
+        case .clearOnQuit, .disabled:
             automaticallyChecksForUpdates
-                ? CCXL10n.text(
-                    "Clear on Quit skips disk cache; daily update check.",
-                    zh: "退出清理不写入磁盘缓存；更新检查每日仅一次。"
-                )
-                : CCXL10n.text(
-                    "Clear on Quit skips disk cache; zero network traffic.",
-                    zh: "退出清理不写入磁盘缓存；当前无后台网络请求。"
-                )
-        case .disabled:
-            automaticallyChecksForUpdates
-                ? CCXL10n.text(
-                    "History disk cache off; update checks run once daily.",
-                    zh: "已停用历史磁盘缓存；更新检查每日仅一次。"
-                )
-                : CCXL10n.text(
-                    "History disk cache off; zero background traffic.",
-                    zh: "已停用历史磁盘缓存；当前无后台网络请求。"
-                )
+                ? "No snip cache on disk · Daily update checks"
+                : "No snip cache on disk · No automatic update checks"
         case .keep20, .clearAfter24Hours, nil:
             automaticallyChecksForUpdates
-                ? CCXL10n.text(
-                    "Private disk cache (0 on Quit); daily update check.",
-                    zh: "私有本地缓存（退出清理不落盘）；每日检查更新。"
-                )
-                : CCXL10n.text(
-                    "Private disk cache (0 on Quit); zero network traffic.",
-                    zh: "私有本地缓存（退出清理不落盘）；无后台网络请求。"
-                )
+                ? "Private snip cache · Daily update checks"
+                : "Private snip cache · No automatic update checks"
         }
 
         return [
@@ -146,35 +109,29 @@ public struct ResourceUsageSnapshot: Equatable, Sendable {
                 kind: .idle,
                 symbol: "bolt.fill",
                 title: CCXL10n.text("Idle & Background", zh: "后台待机"),
-                badge: CCXL10n.text("~0% CPU", zh: "近 0% CPU"),
-                detail: CCXL10n.text(
-                    "No background capture or polling; runs on demand.",
-                    zh: "无后台录屏与轮询，仅在截屏、贴图或录屏时运行。"
-                )
+                badge: CCXL10n.resource("On demand", table: "ResourceUsage"),
+                detail: CCXL10n.resource("No screen capture or clipboard polling while idle.", table: "ResourceUsage")
             ),
             ResourceUsageGuideItem(
                 kind: .memory,
                 symbol: "memorychip",
                 title: CCXL10n.text("Memory & Pins", zh: "内存与贴图"),
                 badge: memoryBadge,
-                detail: memoryDetail
+                detail: CCXL10n.resource(memoryDetail, table: "ResourceUsage")
             ),
             ResourceUsageGuideItem(
                 kind: .capture,
                 symbol: "video.fill",
                 title: CCXL10n.text("Capture & Record", zh: "截屏与录屏"),
-                badge: CCXL10n.text("Hardware GPU", zh: "硬件加速"),
-                detail: CCXL10n.text(
-                    "GPU encode; buffers & recording staging auto-clean.",
-                    zh: "硬件编码，结束后自动释放内存并清理录屏暂存文件。"
-                )
+                badge: "MP4 · MOV · GIF",
+                detail: CCXL10n.resource("Recordings use temporary files before you save.", table: "ResourceUsage")
             ),
             ResourceUsageGuideItem(
                 kind: .storage,
                 symbol: "internaldrive.fill",
                 title: CCXL10n.text("Cache & Network", zh: "缓存与网络"),
                 badge: cacheBadge,
-                detail: storageDetail
+                detail: CCXL10n.resource(storageDetail, table: "ResourceUsage")
             ),
         ]
     }

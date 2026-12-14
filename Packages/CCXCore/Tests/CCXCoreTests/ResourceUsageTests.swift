@@ -276,38 +276,33 @@ final class ResourceUsageTests: XCTestCase {
         }
     }
 
-    func testResourceUsageExplanationsReflectClearOnQuitLazyHistoryAndRecordingStagingInBothLanguages() {
-        let defaultSnapshot = ResourceUsageSnapshot(historyCount: 4, maxHistoryCount: 20, activePinCount: 2, diskCacheBytes: 12_000)
-        let clearOnQuitSnapshot = ResourceUsageSnapshot(
-            historyCount: 4,
-            maxHistoryCount: 20,
-            activePinCount: 2,
-            diskCacheBytes: 0,
-            retentionPolicy: .clearOnQuit
-        )
-
-        CCXL10n.withLanguageForTesting(.en) {
-            let defaultItems = Dictionary(uniqueKeysWithValues: defaultSnapshot.guideItems(automaticallyChecksForUpdates: true).map { ($0.kind, $0) })
-            XCTAssertTrue(defaultItems[.memory]?.detail.contains("Disk-backed lazy") == true)
-            XCTAssertTrue(defaultItems[.memory]?.detail.contains("RAM-only on Quit") == true)
-            XCTAssertTrue(defaultItems[.capture]?.detail.contains("staging") == true)
-            XCTAssertTrue(defaultItems[.storage]?.detail.contains("0 on Quit") == true)
-
-            let quitItems = Dictionary(uniqueKeysWithValues: clearOnQuitSnapshot.guideItems(automaticallyChecksForUpdates: false).map { ($0.kind, $0) })
-            XCTAssertTrue(quitItems[.memory]?.detail.contains("RAM-only") == true)
-            XCTAssertTrue(quitItems[.storage]?.detail.contains("skips disk cache") == true)
-        }
-
-        CCXL10n.withLanguageForTesting(.zhHans) {
-            let defaultItems = Dictionary(uniqueKeysWithValues: defaultSnapshot.guideItems(automaticallyChecksForUpdates: true).map { ($0.kind, $0) })
-            XCTAssertTrue(defaultItems[.memory]?.detail.contains("按需加载") == true)
-            XCTAssertTrue(defaultItems[.memory]?.detail.contains("退出清理仅存内存") == true)
-            XCTAssertTrue(defaultItems[.capture]?.detail.contains("暂存") == true)
-            XCTAssertTrue(defaultItems[.storage]?.detail.contains("退出清理不落盘") == true)
-
-            let quitItems = Dictionary(uniqueKeysWithValues: clearOnQuitSnapshot.guideItems(automaticallyChecksForUpdates: false).map { ($0.kind, $0) })
-            XCTAssertTrue(quitItems[.memory]?.detail.contains("仅存内存不落盘") == true)
-            XCTAssertTrue(quitItems[.storage]?.detail.contains("不写入磁盘缓存") == true)
+    func testGuideDescribesHistoryStorageAndUpdateSchedulingWithoutClaimingMeasuredTraffic() throws {
+        // SwiftPM uses the English fallback keys. Host tests exercise both bundled translations.
+        let policies: [(SnipHistoryRetention?, String)] = [
+            (nil, "On-disk history"),
+            (.keep20, "On-disk history"),
+            (.clearAfter24Hours, "24h disk history"),
+            (.clearOnQuit, "RAM-only history"),
+            (.disabled, "History off")
+        ]
+        try CCXL10n.withLanguageForTesting(.en) {
+            for (policy, memoryLabel) in policies {
+                let usesDisk = policy != .clearOnQuit && policy != .disabled
+                let snapshot = ResourceUsageSnapshot(retentionPolicy: policy)
+                for automatic in [false, true] {
+                    let rows = snapshot.guideItems(automaticallyChecksForUpdates: automatic)
+                    let items = Dictionary(uniqueKeysWithValues: rows.map { ($0.kind, $0) })
+                    let memory = try XCTUnwrap(items[.memory]?.detail)
+                    let storage = try XCTUnwrap(items[.storage]?.detail)
+                    XCTAssertTrue(memory.hasPrefix(memoryLabel))
+                    XCTAssertTrue(memory.contains("up to 5 closed pins"))
+                    XCTAssertTrue(storage.hasPrefix(usesDisk ? "Private snip cache" : "No snip cache on disk"))
+                    XCTAssertTrue(storage.hasSuffix(automatic ? "Daily update checks" : "No automatic update checks"))
+                    XCTAssertFalse(storage.lowercased().contains("zero network"))
+                    XCTAssertFalse(try XCTUnwrap(items[.idle]?.badge).contains("%"))
+                    XCTAssertTrue(try XCTUnwrap(items[.capture]?.detail).contains("temporary files"))
+                }
+            }
         }
     }
 }

@@ -1,0 +1,12 @@
+"On-demand capture · Local cache" = "按需截屏 · 本地缓存";
+"On demand" = "按需运行";
+"No screen capture or clipboard polling while idle." = "待机时不采集屏幕，也不轮询剪贴板。";
+"On-disk history · Reopen up to 5 closed pins" = "截屏记录保存在本机，最多可恢复 5 枚已关闭贴图。";
+"24h disk history · Reopen up to 5 closed pins" = "截屏记录在本机保留 24 小时，最多可恢复 5 枚贴图。";
+"RAM-only history · Reopen up to 5 closed pins" = "截屏记录仅存于内存，最多可恢复 5 枚已关闭贴图。";
+"History off · Reopen up to 5 closed pins" = "不保存截屏记录，仍可恢复最多 5 枚已关闭贴图。";
+"Private snip cache · Daily update checks" = "本机私有截屏缓存 · 每日检查更新";
+"Private snip cache · No automatic update checks" = "本机私有截屏缓存 · 不自动检查更新";
+"No snip cache on disk · Daily update checks" = "截屏记录不写入磁盘 · 每日检查更新";
+"No snip cache on disk · No automatic update checks" = "截屏记录不写入磁盘 · 不自动检查更新";
+"Recordings use temporary files before you save." = "保存前，录屏内容会暂存为本机文件。";

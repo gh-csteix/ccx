@@ -650,7 +650,7 @@ final class AppRecordingSaveQueueTests: XCTestCase {
                     .map { ($0.kind, $0) }
             )
             XCTAssertTrue(items[.memory]?.detail.contains("RAM-only") == true)
-            XCTAssertTrue(items[.storage]?.detail.contains("skips disk cache") == true)
+            XCTAssertTrue(items[.storage]?.detail.contains("No snip cache on disk") == true)
         }
 
         controller.updateHistoryPrivacy(retention: .disabled, concealClipboard: false)
@@ -662,7 +662,7 @@ final class AppRecordingSaveQueueTests: XCTestCase {
                     .map { ($0.kind, $0) }
             )
             XCTAssertTrue(items[.memory]?.detail.contains("History off") == true)
-            XCTAssertTrue(items[.storage]?.detail.contains("History disk cache off") == true)
+            XCTAssertTrue(items[.storage]?.detail.contains("No snip cache on disk") == true)
         }
     }
 
