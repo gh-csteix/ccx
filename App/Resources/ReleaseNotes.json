@@ -1,6 +1,61 @@
 {
   "entries": [
     {
+      "version": "0.13.5",
+      "date": "2026-12-14",
+      "summary": {
+        "en": "Faster large snips and pins",
+        "zhHans": "大图拷贝和贴图响应更快"
+      },
+      "sections": [
+        {
+          "kind": "improved",
+          "items": [
+            {
+              "title": {
+                "en": "Copying large images",
+                "zhHans": "大图拷贝"
+              },
+              "detail": {
+                "en": "Large screenshots and pins encode in the background. Recent Snips reuses the same PNG, and copying something else takes priority.",
+                "zhHans": "大幅截屏和贴图在后台编码，最近截屏复用同一份 PNG。随后拷贝的新内容会保留。"
+              }
+            },
+            {
+              "title": {
+                "en": "Reopening pins",
+                "zhHans": "重新打开贴图"
+              },
+              "detail": {
+                "en": "Large pins compress in the background after closing or finishing annotations. You can reopen them immediately.",
+                "zhHans": "关闭大图或结束标注后，CCX 会在后台压缩图片，可以立即重新打开或继续编辑。"
+              }
+            },
+            {
+              "title": {
+                "en": "Multiple displays",
+                "zhHans": "多屏截屏"
+              },
+              "detail": {
+                "en": "Once the display with the pointer or selection is ready, a stalled secondary display no longer blocks the whole capture.",
+                "zhHans": "鼠标或选区所在的屏幕截取完成后，其他屏幕即使长时间无响应，也能继续在已就绪的屏幕上截屏。"
+              }
+            },
+            {
+              "title": {
+                "en": "Memory pressure",
+                "zhHans": "内存紧张时释放缓存"
+              },
+              "detail": {
+                "en": "CCX frees rendering caches when memory runs low and keeps your last selection.",
+                "zhHans": "系统内存紧张时自动释放绘图缓存，保留上次的选区。"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.13.4",
       "date": "2026-12-14",
       "summary": {

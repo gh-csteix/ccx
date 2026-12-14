@@ -2,6 +2,15 @@
 
 All notable changes to **CCX (Control · Command · X)** are documented in this file.
 
+## [0.13.5] - 2026-12-14
+
+### Improved
+
+- Large snips and image pins publish clipboard formats immediately and encode PNG in the background. Recent Snips shares that encode and releases queued images as they leave history. An immediate paste can still wait for encoding.
+- Closing a large pin or finishing annotations moves PNG compaction off the main thread. Pins can reopen while compression is pending.
+- Interactive capture gives other displays 1.5 seconds to finish once the pointer or selection display has been captured. Late frames cannot reopen an overlay.
+- Memory pressure releases rebuildable rendering caches while preserving the last selection.
+
 ## [0.13.4] - 2026-12-14
 
 ### Fixed
