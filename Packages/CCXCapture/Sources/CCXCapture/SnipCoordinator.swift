@@ -56,6 +56,9 @@ public final class SnipCoordinator {
         // Capture screen geometry once on @MainActor so ScreenSnapshotEngine and SmartElementDetector
         // share identical display frames and primaryScreenHeight, before overlays appear.
         let geometries = ScreenSnapshotEngine.currentScreenGeometries()
+        let mouse = NSEvent.mouseLocation
+        let preferredDisplayID = initialSelection?.displayID
+            ?? geometries.values.first(where: { $0.frame.contains(mouse) })?.displayID
         let detector = SmartElementDetector()
         detector.refreshWindowList(screenFrames: geometries.values.map(\.frame))
 
@@ -84,7 +87,8 @@ public final class SnipCoordinator {
                         if let customCapturer { return .success(try await customCapturer()) }
                         return .success(try await ScreenSnapshotEngine.captureSession(
                             geometries: geometries,
-                            includeShareableWindows: mode == .snip
+                            includeShareableWindows: mode == .snip,
+                            preferredDisplayID: preferredDisplayID
                         ))
                     } catch {
                         return .failure(error)

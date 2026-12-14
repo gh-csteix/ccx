@@ -4,6 +4,7 @@ import CCXCore
 import CoreGraphics
 import Foundation
 import os
+import ScreenCaptureKit
 import Testing
 @testable import CCXCapture
 
@@ -247,6 +248,80 @@ struct OverlayLifecycleAndPerformanceTests {
         }
         #expect(coordinator.overlayForTesting == nil)
         #expect(!coordinator.isSessionActive)
+    }
+
+    @Test func readyPreferredScreenSurvivesAStalledSecondaryScreen() async throws {
+        let first = try makeSnapshot(displayID: 1)
+        let second = try makeSnapshot(displayID: 2)
+        let (events, gate) = AsyncStream<Void>.makeStream()
+        let stalled = Task { for await _ in events {} }
+        defer { gate.finish() }
+        let captured = await withTimeoutRace(timeout: .seconds(2)) {
+            let snapshots = try? await ScreenSnapshotEngine.collectSnapshots(
+                [{ first }, { await stalled.value; return second }],
+                preferredDisplayID: 1,
+                additionalDisplayTimeout: .milliseconds(20)
+            )
+            return snapshots?.map(\.displayID) ?? []
+        }
+        #expect(captured == [1])
+        gate.finish()
+        await stalled.value
+    }
+
+    @Test func secondaryDeadlineNeverStartsBeforePreferredScreenOrForFullCaptures() async throws {
+        let first = try makeSnapshot(displayID: 1)
+        let second = try makeSnapshot(displayID: 2)
+        for preferred: CGDirectDisplayID? in [1, nil] {
+            let snapshots = try await ScreenSnapshotEngine.collectSnapshots(
+                [{ try await Task.sleep(for: .milliseconds(60)); return first }, { second }],
+                preferredDisplayID: preferred,
+                additionalDisplayTimeout: .milliseconds(10)
+            )
+            #expect(Set(snapshots.map(\.displayID)) == [1, 2])
+        }
+    }
+
+    @Test func displayFailuresPreferPermissionDenialAndKeepHealthyScreens() async throws {
+        let first = try makeSnapshot(displayID: 1)
+        let denied = NSError(domain: SCStreamErrorDomain, code: SCStreamError.userDeclined.rawValue)
+        let snapshots = try await ScreenSnapshotEngine.collectSnapshots(
+            [{ throw ScreenSnapshotError.captureFailed }, { first }], preferredDisplayID: 2
+        )
+        #expect(snapshots.map(\.displayID) == [1])
+        do {
+            _ = try await ScreenSnapshotEngine.collectSnapshots(
+                [{ throw ScreenSnapshotError.captureFailed }, { throw denied }], preferredDisplayID: 1
+            )
+            Issue.record("Expected a permission error")
+        } catch {
+            #expect(ScreenSnapshotEngine.isPermissionDeniedError(error))
+        }
+    }
+
+    @Test func cancellingMultipleDisplaysReleasesPendingWorkers() async throws {
+        let first = try makeSnapshot(displayID: 1)
+        let (started, ready) = AsyncStream<Void>.makeStream()
+        let (stopped, done) = AsyncStream<Void>.makeStream()
+        defer { ready.finish(); done.finish() }
+        let job: ScreenSnapshotEngine.DisplayCaptureJob = {
+            ready.yield()
+            defer { done.yield() }
+            try await Task.sleep(for: .seconds(10))
+            return first
+        }
+        let capture = Task {
+            try await ScreenSnapshotEngine.collectSnapshots([job, job], preferredDisplayID: 1)
+        }
+        for await _ in started.prefix(2) {}
+        capture.cancel()
+        await #expect(throws: CancellationError.self) { try await capture.value }
+        let released = await withTimeoutRace(timeout: .seconds(2)) {
+            var count = 0
+            for await _ in stopped.prefix(2) { count += 1 }
+            return count
+        }
+        #expect(released == 2)
     }
 
     @Test func stalledSnapshotReleasesSessionAndLateSnapshotCannotReopenOverlay() async throws {

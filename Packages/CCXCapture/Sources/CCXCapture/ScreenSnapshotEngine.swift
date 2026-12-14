@@ -119,7 +119,8 @@ public enum ScreenSnapshotEngine {
     nonisolated static func captureSession(
         geometries: [CGDirectDisplayID: ScreenGeometry],
         excludingWindowIDs: Set<CGWindowID> = [],
-        includeShareableWindows: Bool = true
+        includeShareableWindows: Bool = true,
+        preferredDisplayID: CGDirectDisplayID? = nil
     ) async throws -> DisplayCaptureSession {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         let excludedWindows = excludingWindowIDs.isEmpty
@@ -133,54 +134,33 @@ public enum ScreenSnapshotEngine {
             }
         }
 
-        var jobs: [(UncheckedSendableBox<SCContentFilter>, ScreenGeometry)] = []
+        try Task.checkCancellation()
+        var jobs: [DisplayCaptureJob] = []
         for display in content.displays {
             guard let geometry = geometries[display.displayID] else { continue }
-            let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
-            jobs.append((UncheckedSendableBox(filter), geometry))
-        }
-        guard !jobs.isEmpty else { throw ScreenSnapshotError.noDisplays }
-
-        let (snapshots, errors) = await withTaskGroup(of: Result<DisplaySnapshot, Error>.self) { group in
-            for (filterBox, geometry) in jobs {
-                group.addTask {
-                    do {
-                        let image = try await captureImage(filter: filterBox.value, geometry: geometry)
-                        return .success(DisplaySnapshot(
-                            displayID: geometry.displayID,
-                            screenFrame: geometry.frame,
-                            backingScaleFactor: geometry.scale,
-                            image: image
-                        ))
-                    } catch {
+            let filter = UncheckedSendableBox(SCContentFilter(display: display, excludingWindows: excludedWindows))
+            jobs.append {
+                do {
+                    let image = try await captureImage(filter: filter.value, geometry: geometry)
+                    return DisplaySnapshot(
+                        displayID: geometry.displayID,
+                        screenFrame: geometry.frame,
+                        backingScaleFactor: geometry.scale,
+                        image: image
+                    )
+                } catch {
+                    if !Task.isCancelled {
                         logger.error("Display \(geometry.displayID) capture failed: \(error.localizedDescription)")
-                        return .failure(error)
                     }
+                    throw error
                 }
             }
-            var collected: [DisplaySnapshot] = []
-            var failures: [Error] = []
-            for await result in group {
-                switch result {
-                case .success(let snapshot):
-                    collected.append(snapshot)
-                case .failure(let error):
-                    failures.append(error)
-                }
-            }
-            return (collected, failures)
         }
-
-        if !snapshots.isEmpty {
-            return DisplayCaptureSession(snapshots: snapshots, shareableWindows: shareableWindows)
+        let snapshots = try await collectSnapshots(jobs, preferredDisplayID: preferredDisplayID)
+        if snapshots.count < jobs.count {
+            logger.warning("Continuing with \(snapshots.count) of \(jobs.count) displays")
         }
-        if let permissionError = errors.first(where: { isPermissionDeniedError($0) }) {
-            throw permissionError
-        }
-        if let firstError = errors.first {
-            throw firstError
-        }
-        throw ScreenSnapshotError.captureFailed
+        return DisplayCaptureSession(snapshots: snapshots, shareableWindows: shareableWindows)
     }
 
     /// Reads the live Quartz bounds of a single on-screen window from WindowServer (`nil` if closed/offscreen).
