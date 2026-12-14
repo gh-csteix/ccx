@@ -116,6 +116,7 @@ public final class VideoRecordingWriter: @unchecked Sendable {
     private var videoDrainScratch: [PendingVideoFrame] = []
     private var isFinished = false
     private var isFinalizing = false
+    private let nominalFrameDuration: TimeInterval
     private var finishedSummary: (duration: TimeInterval, frameCount: Int)?
     private var finishedError: Error?
     private var pendingFinishContinuations: [CheckedContinuation<(duration: TimeInterval, frameCount: Int), Error>] = []
@@ -205,6 +206,7 @@ public final class VideoRecordingWriter: @unchecked Sendable {
         writer.shouldOptimizeForNetworkUse = (format == .mp4)
 
         let effectiveFPS = min(max(1, fps ?? format.targetFPS), Self.maxFPS)
+        nominalFrameDuration = 1 / Double(effectiveFPS)
         let pixelCount = Double(width) * Double(height)
         let fpsScale = 0.45 + 0.55 * min(1.0, max(0.25, Double(effectiveFPS) / 60.0))
         let baseBitRate = Int(min(100_000_000.0, pixelCount * 9.0 * fpsScale))
@@ -515,9 +517,10 @@ public final class VideoRecordingWriter: @unchecked Sendable {
             return
         }
 
-        let (sessionStarted, capturedDuration): (Bool, TimeInterval) = timelineLock.withLock { state in
+        let (sessionStarted, mediaEnd, capturedDuration) = timelineLock.withLock { state in
+            let mediaEnd = state.timeline.recordedDurationSeconds
             state.timeline.finish(at: finishWallTime)
-            return (state.sessionStarted, state.timeline.recordedDurationSeconds)
+            return (state.sessionStarted, mediaEnd, state.timeline.recordedDurationSeconds)
         }
 
         guard sessionStarted, frameCount > 0, writer.status != .failed else {
@@ -528,6 +531,11 @@ public final class VideoRecordingWriter: @unchecked Sendable {
         }
 
         let capturedFrames = frameCount
+        // ScreenCaptureKit can stop delivering complete frames when the screen is static.
+        // Extend sparse tails only. Let AVAssetWriter infer the last sample's duration otherwise.
+        if capturedDuration > mediaEnd + nominalFrameDuration {
+            writer.endSession(atSourceTime: CMTime(seconds: capturedDuration, preferredTimescale: 60_000))
+        }
         videoInput.markAsFinished()
 
         let writerRef = UncheckedSendableBox(writer)

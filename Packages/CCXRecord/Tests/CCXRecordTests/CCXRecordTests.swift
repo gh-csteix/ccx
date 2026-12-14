@@ -2648,6 +2648,35 @@ struct CCXRecordTests {
 }
 
 final class VideoRecordingWriterTests: XCTestCase {
+    func testStaticTailWithoutAudioRetainsFinalFrame() async throws {
+        for format in [RecordingFormat.mp4, .mov] {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ccx-static-\(UUID()).\(format.fileExtension)")
+            defer { try? FileManager.default.removeItem(at: url) }
+            let writer = try VideoRecordingWriter(
+                outputURL: url, format: format, pixelSize: CGSize(width: 640, height: 480),
+                capturesSystemAudio: false, capturesMicrophone: false
+            )
+            try writer.start()
+            for i in 0..<6 {
+                let frame = try XCTUnwrap(makeBGRAPixelBuffer(width: 640, height: 480, tone: UInt8(i * 24)))
+                writer.appendVideo(pixelBuffer: frame, pts: CMTime(value: Int64(i), timescale: 30))
+                try await Task.sleep(for: .milliseconds(33))
+            }
+            try await Task.sleep(for: .milliseconds(750))
+            let summary = try await writer.finish()
+            let asset = AVURLAsset(url: url)
+            let duration = try await asset.load(.duration)
+            XCTAssertGreaterThan(summary.duration, 0.6)
+            XCTAssertEqual(duration.seconds, summary.duration, accuracy: 0.05)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = .zero
+            let tail = try await generator.image(at: CMTime(seconds: duration.seconds - 0.1, preferredTimescale: 600))
+            XCTAssertEqual(tail.actualTime.seconds, 5.0 / 30, accuracy: 0.01)
+        }
+    }
+
     func testWritesMP4H264WithMixedAudioAndMOVHEVCWithAudio() async throws {
         try await verifyVideoWrite(format: .mp4, expectedCodec: kCMVideoCodecType_H264)
         try await verifyVideoWrite(format: .mov, expectedCodec: kCMVideoCodecType_HEVC)
