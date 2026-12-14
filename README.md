@@ -1,211 +1,193 @@
 # CCX
 
-**Control · Command · X** (`⌃⌘X`) — A fast, native Swift 6 macOS menu bar utility focused strictly on three core workflows: **Capture**, **Pin**, and **Record**.
+**Control · Command · X** is a native macOS menu bar app for screenshots, floating pins and screen recordings.
+Press **⌃⌘X**, select an area, then press **⌘C** to copy it, **Return** to pin it or **T** to copy recognized text.
 
-- **100% Native macOS**: Built with Swift 6, AppKit, SwiftUI, ScreenCaptureKit, Metal/CoreImage, AVFoundation/VideoToolbox, Apple Vision, Compression, CryptoKit, and Security — zero Electron, zero third-party runtime dependencies.
-- **Offline by default.** CCX processes screen content, recordings and OCR locally without accounts, analytics or telemetry. You can enable verified GitHub updates in Settings.
-- **Universal Binary**: Supports macOS 15.0 Sequoia and later on both Apple Silicon (`arm64`) and Intel (`x86_64`) Macs.
-- **English & Simplified Chinese (Auto + Live Switch)**: Follows macOS **System Settings → Language & Region** automatically (`en` and `zh-Hans`, falling back to English), or switch live in **Settings → Language** without restarting.
+CCX runs offline by default. Screenshots, recordings and Apple Vision OCR stay on your Mac.
+CCX requires no account, includes no telemetry and uses only native Apple frameworks.
 
----
-
-## Core Features
-
-### 1. Capture (Smart Snip, Scroll Capture & Annotations)
-- **Instant Smart Auto-Detection (`⌃⌘X` & Optional Hotkeys)**: Freezes all displays via ScreenCaptureKit and automatically highlights windows and UI elements with non-blocking, per-PID adaptive Accessibility queries. Customize your global Snip shortcut and optional global shortcuts (**Delayed Snip**, **Quick OCR**, **Pin from Clipboard**, **Start/Stop Recording**, **Toggle All Pins**, **Unlock Click-Through**) anytime in **Settings** with real-time macOS system, reserved-shortcut, and internal conflict detection.
-- **Delayed Snip (`3s` / `5s` / `10s`)**: Capture hover menus, tooltips, and transient popovers using a non-activating floating Liquid Glass countdown HUD via the Smart Snip toolbar (`⏱ 3s` / `D`, right-click cycles presets, preserving your selected region on recapture), the menu bar popover's quick bar, or the optional global **Delayed Snip** hotkey.
-- **GPU Pixel Magnifier & Color Picker**: 120Hz GPU-composited pixel loupe with Retina HiDPI / Display P3 support and one-key color copy (`HEX`, `RGB`, `HSL`).
-- **Non-Destructive Annotations**: Rectangle, ellipse, arrow, freehand pen, highlighter, inline text, auto-incrementing step counters, and active-ROI live GPU mosaic/blur with a cursor-anchored dark smoked Liquid Glass floating toolbar (zero stray focus rings), cached zoom-scaled brush cursors (`[` / `]`), undo/redo, progressive `Esc`, and a `?` Liquid Glass shortcut cheat sheet.
-- **Scrolling Capture (`L`)**: Captures tall pages and documents with live preview, non-key HUD presentation (preserving document keyboard scrolling, with global `Esc` cancellation and automatic HUD focus on bottom/limit reached), pre-copy unchanged-frame rejection, pooled BGRA buffers, sticky header/sidebar detection, automatic right-edge dynamic scrollbar removal, manual or auto-scroll, and memory-bounded stitching inside a dark smoked Liquid Glass HUD.
-- **Fast Local OCR & QR/2D Barcode Detection (`T`)**: On-device Apple Vision Rev 3 recognition (`zh-Hans`, `zh-Hant`, `en-US` unified CJK+Latin model for fast cold starts) with single-pass batched text + QR/2D barcode scanning (skipping eager barcode scans on ultra-tall scroll captures `>3200px` or `>3:1` aspect ratio, with text-only fallback), spatial layout reconstruction (rows, `2.5×` column tab spacing, paragraphs, tight CJK spacing), context-aware full-width→ASCII punctuation normalization for code, logs, URLs, and non-CJK brackets (while preserving CJK prose punctuation), and a persistent spinning progress toast replaced on completion with a concise copied-to-clipboard notice.
-
-### 2. Pin (Always-on-Top Floating Windows)
-- **Float Across Spaces & Full-Screen Apps**: Pin snips, clipboard images, HEX color swatches, or text snippets as crisp floating `NSPanel`s with automatic screen rescue if a monitor disconnects.
-- **Interactive Controls, Hover Close & Selectable Text**: Smooth GPU-accelerated zoom (including background trackpad pinch-to-zoom without zooming the underlying app when Accessibility is granted, plus diagonal-tolerant two-finger scroll), lazy top-left Liquid Glass hover `×` close button across image/text/color/thumbnail pins (one click closes even from background), 90° rotation, horizontal/vertical flip, opacity adjustment (`⌥+Scroll`, including on selectable text pins), thumbnail collapse, click-through mode (with legible outline and badge even at low opacity), inline re-editable annotations on image pins (with dark smoked Liquid Glass toolbar separating `✓` Done Editing from `×` Close Pin `⌘W`, progressive `Esc` discard confirmation, and automatic commit on `⌘W`), read-only text selection mode on text pins (`E` / `T` / context menu), mode-aware context menus and contextual `?` shortcut cheat sheets, and quick LIFO reopening of recently closed pins (`⇧⌘T` on pins or in the menu bar popover, backed by a memory-bounded 5-item FIFO eviction buffer).
-- **Recent Snips and privacy.** Large snips reopen from small, validated previews. Copies, pins, OCR and exports use the original. Choose **Keep Last 20**, **Clear After 24h**, **Clear on Quit** or **Don't Save**. The 24-hour policy schedules the next expiration and rechecks after wake or a clock change. No history timer runs while the list is empty.
-
-### 3. Record (Screen Recording — MP4, MOV & GIF)
-- **Hardware-Accelerated Video & Streaming GIF89a**: Record any region or full display to `MP4` (H.264), `MOV` (HEVC), or zero-dependency streaming `GIF89a` backed by an unlinked `F_NOCACHE` `0600` spool file (keeping finalization peak memory bounded and cancellation/error handling responsive) with a dark smoked Liquid Glass HUD that resigns key focus during active capture (never stealing keyboard input from the recorded app, with double-click position reset), symmetric **Ready ↔ Smart Snip** quick switching preserving the exact selected region (`S`, toolbar Snip button, or global Snip hotkey), optional 3-second countdown (`Return` / `Space` or **Start Now** button skips straight into recording), adjustable recording border (with live `Shift` 1:1 / `Move` badges), and live menu bar countdown/timer.
-- **Dual Audio, Live Mic Meter & Pause/Resume**: Optional system audio and microphone narration with real-time vDSP-accelerated mixing, live HUD microphone RMS meter, true pause/resume timeline offsetting (releasing microphone capture while paused so the macOS mic indicator turns off and Bluetooth headsets exit HFP/SCO), graceful microphone fallback, and partial-recording salvage on display disconnect.
-- **Dedicated Recordings Folder**: Saves recordings by default to `~/Movies/CCX` (configurable in **Settings** and independent from PNG save locations), with quick-open access from the menu bar popover's **Record** tile and Settings.
-- **Non-Destructive Output & Discard Guards**: Completed recording toolbar with one-click Save (`⌘S`), Reveal in Finder (`⌘R`), Quick Save (`Return` / `⇧⌘S`), and Copy File (`⌘C`). Cancelling the Save As dialog preserves the temporary recording and restores the Completed HUD; discarding a recording once `>= 2s` has been captured, while finalizing, or in the Completed state prompts for confirmation (pausing active capture first).
-
----
+[Download for macOS](https://github.com/gh-csteix/ccx/releases/latest) · [Shortcuts](#keyboard-shortcuts) · [Privacy](#privacy-and-storage) · [Changelog](CHANGELOG.md) · [Build from source](#building-from-source)
 
 ## Installation
 
-1. Download the latest `CCX-<version>-macOS-universal.dmg` (or `.zip`).
-2. Open the disk image and drag **CCX.app** into **Applications**.
-3. Launch **CCX** from `/Applications` or Spotlight.
+1. Download the universal DMG or ZIP for macOS 15 or later on Apple silicon or Intel.
+2. Open the disk image or unzip the archive. Drag **CCX.app** into **Applications** and launch it.
+3. Grant **Screen & System Audio Recording** when prompted, then quit and reopen CCX.
+4. Click the CCX menu bar icon. CCX has no Dock icon. To find it again, open CCX from Spotlight.
+   When idle, it opens the setup guide, menu or Settings depending on permissions and icon visibility.
 
-> **Menu Bar App**: CCX runs in the macOS menu bar with no Dock icon. If CCX is already running, opening `CCX.app` again from `/Applications` or Spotlight brings up the Setup Guide (if permissions are still needed) or opens the menu bar popover.
+**Accessibility** is optional. It enables finer selection of interface elements, automatic scrolling and
+background pinch handling over pins. Manual scrolling works without it. **Microphone** is needed only for narration.
 
-### Verified In-App Updates
+In **Settings**, choose whether to launch at login. The interface follows the system language, with English
+as the fallback. You can switch between English and Simplified Chinese without restarting.
 
-- **Settings → Updates** defaults to **Offline**, including on the first upgrade from earlier versions. Release notes are built into the app. To allow GitHub requests, choose **Manual** and click **Check**, or select **Auto-Check** for daily metadata checks. **Auto-Install** also stages verified releases and installs them at idle or on quit. Switching to **Offline** cancels active checks and downloads and clears prepared updates.
-- **End-to-End Cryptographic Trust Chain**:
-  - Checks for updates at `lizhichaox/ccx`. During the repository transfer, the updater accepts HTTPS release paths for `lizhichaox/ccx` and `gh-csteix/ccx`. API redirects are limited to the latest release under those names or the same repository ID (`1467289876`). Asset and manifest requests cannot redirect to the API host.
-  - Verifies `SHA256SUMS.txt` using optional fail-closed offline Ed25519 manifest signatures (`SHA256SUMS.txt.sig` via `CryptoKit` `Curve25519`, pinned at build time via `Info.plist` `CCXManifestSigningPublicKey` / `$(CCX_MANIFEST_SIGNING_PUBLIC_KEY)`) prior to downloading the `.zip` archive, followed by streaming SHA-256 verification.
-  - Pre-validates `.zip` archives before extraction (strict extra-field allowlist blocking `0x7075` and ZIP64, sorted disjoint Local File Header spans with zero unvalidated slack bytes, APFS NFC/NFD and case-insensitive duplicate path checks, symlink/traversal/setuid checks, and bounded 64 KB streaming DEFLATE bomb verification via Apple `Compression`).
-  - Validates the extracted `.app` bundle via Apple's `Security` framework (`SecStaticCodeCheckValidity`): Developer ID certificate chain, matching Bundle ID and Team ID, Hardened Runtime, strict entitlements allowlist (`com.apple.security.device.audio-input` and `com.apple.security.app-sandbox = false` only), trusted secure timestamp, certificate revocation checks (fail-closed when revoked, offline-tolerant when unreachable), and Apple Notarization.
-  - Runs the detached atomic swap helper with a minimal sanitized environment and positional arguments only, verifying staged bundle ownership (`-O`) and `codesign --verify --deep --strict -R` against the strengthened Developer ID requirement (including expected `CFBundleShortVersionString` and forbidden debug/escape entitlement exclusions) after process exit and before swapping into place.
+## Capture, pin and record
 
----
-
-## Permissions & Privacy
-
-CCX requests only the macOS permissions required for its three core features:
-
-| Permission | Required? | Purpose |
-| --- | --- | --- |
-| **Screen & System Audio Recording** | Required | Capturing screenshots, scrolling captures, screen recordings, and optional system audio. Relaunch CCX after granting for the first time. |
-| **Accessibility** | Optional | Fine-grained UI element auto-detection during Smart Snip, automatic scrolling during Scroll Capture, and swallowing background trackpad pinch-to-zoom over floating pins so underlying apps are not zoomed. |
-| **Microphone** | Optional | Voice narration when microphone recording is enabled. |
-
-- CCX has no built-in telemetry or crash reporting and never sends screen content, OCR text, clipboard contents or recordings to an update server. Operating system diagnostics and user-selected third-party services have their own settings.
-- **Offline** blocks CCX update requests. Enabling updates allows HTTPS requests to GitHub Releases. As with other connections, the service can see network metadata including your IP address. There is no background update task in Offline or Manual mode.
-- CCX requests **current Mac only** for clipboard writes, including OCR, selections, annotations, colors and recording files. **Private Clipboard** is on by default. Its markers ask compatible history apps to skip a copy. Apps with local pasteboard access can ignore them. Opening the menu checks external clipboard types without fetching text, image data or file paths. HEX colors are recognized when you pin.
-- Quick Save defaults to **Pictures** for PNGs and **Movies/CCX** for recordings. It skips network shares, symlinks and recognized cloud locations. **Save As** still writes to your chosen destination, including a shared or synced folder. A third-party sync or backup service can also copy ordinary local files.
-- **Keep Last 20** and **Clear After 24h** use a private cache at `~/Library/Caches/com.lizhichaox.ccx/RecentSnips` (`0700` directory, `0600` files). **Clear on Quit** keeps snip history in memory. **Don't Save** disables it. Clearing history also removes its previews. Exports you saved separately remain in place.
-
----
-
-## Keyboard Shortcuts
-
-### Global & Menu Bar
-| Shortcut | Action |
+| To do this | Start here |
 | --- | --- |
-| `⌃⌘X` | Start Smart Snip (customizable in **Settings → Snip Shortcut**, plus optional global hotkeys under **More Shortcuts**) |
-| Click menu bar icon | Open / close CCX popover (left or right click) |
-| `⌘V` | Pin from clipboard (when popover is open) |
-| `⇧⌘T` | Reopen most recently closed pin (LIFO, 5-item FIFO eviction buffer; works in popover and on pins) |
-| `⌘,` | Open Settings (when popover is open) |
-| `Esc` / `⌘W` | Dismiss popover, Settings, Setup Guide, or Release Notes |
-| `⌘Q` | Quit CCX (from popover, Settings, Setup Guide, or Release Notes; confirms if recording or export is active) |
+| Capture a window or region | Press `⌃⌘X`. Click a highlighted target, drag a rectangle or press `⌘A` for the current display. |
+| Capture a menu or tooltip | Select an area and press `D`. Right-click the timer to cycle 3, 5 and 10 seconds. Reopen the menu during the countdown. |
+| Capture a long page | Select the scrolling area and press `L`. Scroll the document while watching the preview, then choose a finish action. |
+| Copy text or a code | Select an area and press `T`. Recognition handles Chinese and English locally. Very tall captures can skip the initial barcode scan. |
+| Keep a reference visible | Press `Return` on a snip or open the CCX menu and press `⌘V` to pin an image, text or a HEX color. Pins float across Spaces and full-screen apps. |
+| Reuse a capture | Click a **Recent Snips** thumbnail to pin or reveal it. Right-click to copy, recognize text or save the original PNG. |
+| Record the selection | Press `R` after selecting an area. Choose MP4 (H.264), MOV (HEVC) or silent GIF. MP4 and MOV can include system audio and a microphone. |
 
-### Smart Snip Overlay
-| Shortcut | Action |
+Press **?** in a snip or on a pin for shortcuts that apply to the current tool.
+
+## Privacy and storage
+
+Open **Settings → Storage & Privacy** to change **History**, **Private Clipboard** or the recordings folder.
+
+| History | What CCX keeps |
 | --- | --- |
-| `?` | Toggle Liquid Glass keyboard shortcut cheat sheet |
-| `Shift` tap (while hovering) | Cycle magnifier color format (`HEX` → `RGB` → `HSL`) |
-| `C` (while hovering) | Copy pixel color under cursor |
-| `R` (while hovering) | Recall previous selection on this display |
-| Drag (`Shift` / hold `Space`) | Select region (constrain square / move origin) |
-| `← ↑ → ↓` (`Shift` = 10pt) | Nudge selection or selected annotation |
-| `⌥` + `← ↑ → ↓` (`Shift` = 10pt) | Resize selection edges |
-| `⌘A` | Select entire display |
-| `1`–`8` / `V` | Select annotation tool / select-move tool (`[` / `]` adjusts brush/stroke or text size) |
-| `⌘Z` / `⇧⌘Z` | Undo / redo annotation |
-| `⌘D` / `Delete` | Duplicate / delete selected annotation |
-| `Return` | Finish and Pin |
-| `⌘C` | Copy to clipboard |
-| `⌘S` / `⇧⌘S` | Save PNG dialog / Quick Save PNG |
-| `T` | Extract and copy text / QR code (OCR) |
-| `D` | Start Delayed Snip (`3s`/`5s`/`10s`, right-click toolbar `⏱` button to cycle) preserving the selected region |
-| `L` | Start Scrolling Capture for selected region |
-| `R` (with selection) | Start Screen Recording for selected region |
-| `Esc` / `⌘W` | Progressive `Esc`: dismiss cheat sheet → exit inline text → cancel drag/tool → cancel overlay (`⌘W` cancels overlay) |
+| Keep Last 20 (default) | Up to 20 recent snips in a private local cache. |
+| Clear After 24h | Up to 20 recent snips, with entries removed when they expire. CCX rechecks on launch, wake and clock changes. |
+| Clear on Quit | Snip history in memory for this session. Switching to this mode clears the disk cache. |
+| Don't Save | No Recent Snips. Switching to this mode clears existing snip history. |
 
-### Scrolling Capture
-*Shortcuts below apply when the Scrolling Capture HUD is focused (focus is acquired automatically when reaching the bottom or height limit); unmodified `Esc` also cancels while manually scrolling.*
+**Clipboard.** CCX asks macOS to keep copies on this Mac. Private Clipboard is on by default and asks compatible
+clipboard managers to skip them. Other local apps can ignore those markers. Opening the menu checks available
+types. CCX reads external content when you ask to pin it and skips items marked private or transient.
 
-| Shortcut | Action |
+**Saving.** Quick Save starts in `~/Pictures` for PNGs and `~/Movies/CCX` for recordings. CCX reuses eligible
+local folders and skips network shares, symlinks and recognized cloud locations. **Save As** honors your choice,
+including a shared or synced folder. Third-party software can also sync ordinary local folders.
+
+**Clearing data.** The three controls have different scopes. None deletes files you saved separately.
+
+| Control | What it clears |
 | --- | --- |
-| `Space` | Start / pause Auto-Scroll |
-| `Return` | Finish and Pin |
-| `⌘C` | Finish and Copy |
-| `⌘S` / `⇧⌘S` | Save PNG dialog / Quick Save PNG |
-| `T` | Extract and copy text / QR code (OCR) |
-| `Esc` / `⌘W` | Cancel scrolling capture |
+| Menu → Clear recent snips | Recent screenshots and their cached previews. |
+| Menu → Clear clipboard | The current system clipboard, **even when another app copied the item**, and temporary clipboard recordings. |
+| Settings → Storage & Privacy → Clear Snip History | Recent snips, closed pins and temporary clipboard recordings. Clears the clipboard only if CCX still owns the current item. |
 
-### Floating Pins
-| Shortcut | Action |
+History settings apply to snips. Copying a recording needs a temporary file. Save a permanent copy before
+clearing the clipboard, changing history settings or quitting. See [Security and privacy](SECURITY.md)
+for locations, cleanup and limits.
+
+### Background activity
+
+CCX restores large snips from small previews and uses the originals for copying, pinning, OCR and export.
+The 24-hour policy schedules the next expiration instead of scanning on every menu opening. Pin gesture
+monitors stop when all pins are hidden, closed or in click-through mode. Permission polling stops when the
+last window using it closes.
+
+Expand **Settings → Resource Usage** for memory and cache sizes. The guide explains when CCX captures the
+screen and checks for updates. It does not measure CPU load, battery drain or network traffic.
+
+## Updates
+
+**Settings → Updates** starts at **Offline**, including when upgrading from older update preferences.
+Release notes are bundled with CCX. You can read them offline.
+
+| Mode | GitHub access and installation |
 | --- | --- |
-| `?` | Toggle contextual Liquid Glass keyboard shortcut cheat sheet (adapts to image, annotating, text, or color pin) |
-| `E` / `Space` / Double-click | Toggle inline annotation toolbar on image pins (also via bottom-right hover button or **Show Toolbar** at top of right-click menu) |
-| `E` / `T` (text pin) | Toggle read-only selectable text copy mode (`⌘A` / `⌘C` copies selection; `Esc` exits selection before closing) |
-| `1`–`8` | Open inline annotation toolbar directly with that drawing tool (`[` / `]` adjusts stroke or font size while annotating) |
-| `T` (image pin) | Extract and copy text / QR code (OCR) |
-| `⇧⌘T` | Reopen most recently closed pin (LIFO reopen, 5-item FIFO eviction buffer) |
-| Hover top-left `×` | One-click close pin (works even when CCX is in the background; `⇧⌘T` reopens) |
-| Scroll wheel / trackpad | Zoom in / out (including background trackpad pinch; `⌥` or `⌃` + Scroll adjusts opacity) |
-| `+` / `-` (`⌘+` / `⌘-`) | Zoom in / out |
-| `0` / `⌘0` | Reset zoom to 100% |
-| `⇧0` / `⇧⌘0` | Reset all transforms (zoom, rotation, flip, opacity) |
-| `R` / `⇧R` | Rotate 90° clockwise / counter-clockwise |
-| `H` / `V` | Flip horizontal / vertical |
-| `← ↑ → ↓` (`Shift` = 10pt) | Nudge floating pin |
-| `⌘C` | Copy pin content (or selected text when text selection mode is active) |
-| `⌘D` | Duplicate pin (or duplicate selected annotation while annotating) |
-| `⌘S` / `⇧⌘S` | Save PNG dialog / Quick Save PNG |
-| `Esc` | Progressive `Esc`: dismiss cheat sheet → exit text selection / inline text → cancel active drag → exit drawing tool → confirm commit/discard if annotated (or close toolbar if clean) → close pin |
-| `⌘W` | Close pin (automatically commits any pending inline annotations first) |
+| Offline | No update requests, downloads or installs. Switching back cancels update work and clears prepared updates. |
+| Manual | Click **Check** to contact GitHub. You decide when to install. |
+| Auto-Check | Check daily and notify you. Downloads require your action. |
+| Auto-Install | Check daily, download and verify updates, then install when idle or on quit. |
 
-### Screen Recording
-*During **Recording / Paused**, CCX resigns HUD key focus so all keyboard input stays in the recorded app; use the HUD buttons, menu bar controls, or the optional global Start/Stop Recording hotkey in Settings.*
+Only the two automatic modes schedule background checks. GitHub receives normal connection metadata when
+you enable and use the updater. CCX never includes your captures or clipboard data in update requests.
+For manual replacement, quit CCX and install the [latest release](https://github.com/gh-csteix/ccx/releases/latest)
+in Applications. See [Update verification](SECURITY.md#update-verification) for the checks applied before installation.
 
-| Phase | Controls & Shortcuts |
+## Keyboard shortcuts
+
+### Menu bar and global shortcuts
+
+Change `⌃⌘X` in **Settings → Snip Shortcut**. Under **More Shortcuts**, optionally assign global shortcuts for
+Delayed Snip, Quick OCR, Pin from Clipboard, Start/Stop Recording, Toggle All Pins and Unlock Click-Through.
+
+| In the CCX menu | Action |
 | --- | --- |
-| **Ready / Countdown** | `Return` or `Space`: Start recording (or skip active `3s` countdown immediately) · `S`, toolbar Snip button, or Snip hotkey (Ready): Switch back to Smart Snip (same region) · `← ↑ → ↓` / `⌥` + Arrows: Nudge / resize · `⌘A`: Full display · `Esc` / `⌘W`: Cancel immediately |
-| **Recording / Paused** | HUD buttons or menu bar popover: Pause / resume, Stop & finalize, or Discard (pauses capture before prompting confirmation once `>= 2s` recorded) · Optional global **Record** hotkey stops recording from any app |
-| **Completed** | `Return` or `⇧⌘S`: Quick Save · `⌘C`: Copy file · `⌘S`: Save As dialog (Cancel preserves recording & restores HUD) · `⌘R`: Save & Reveal in Finder · `Esc` / `⌘W`: Discard (with confirmation) |
+| Left- or right-click the menu bar icon | Open or close the menu |
+| `⌘V` | Pin from the clipboard when there is no recording session |
+| `⇧⌘T` | Reopen the latest closed pin. Also works on pins. Up to five are kept within memory limits. |
+| `⌘,` | Open Settings |
+| `Esc` or `⌘W` | Dismiss the menu or a CCX settings, setup or release notes window |
+| `⌘Q` | Request quit. CCX prompts for active or unsaved recordings and blocks quit during scrolling capture, export, saving or finalization. |
 
----
+### Smart Snip
 
-## Building from Source
+| When | Keys and actions |
+| --- | --- |
+| Hovering | Tap `Shift` to cycle HEX, RGB and HSL. Press `C` or `⌘C` to copy the color. Press `R` to recall the previous region on this display. |
+| Dragging | Hold `Shift` to constrain a square or `Space` to move the selection origin. |
+| Selected | Arrow keys move the selection or annotation. Add `⌥` to resize the region or `Shift` for 10-point steps. |
+| Finishing | `Return` pins, `⌘C` copies, `⌘S` opens Save As and `⇧⌘S` saves immediately. |
+| Switching tools | `T` runs OCR, `D` delays a new capture, `L` starts scroll capture and `R` opens recording for the same region. |
+| Cancelling | `Esc` backs out of help, text editing, a drag or a tool before cancelling. `⌘W` cancels the snip. |
 
-### Requirements
-- macOS 15.0+ runtime; **Xcode 26+** (Swift 6, macOS 26+ SDK) and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`) to build from source.
+**Annotations** work on snips and image pins. Press `1` rectangle, `2` ellipse, `3` arrow, `4` pen,
+`5` highlighter, `6` mosaic or blur, `7` text or `8` step counter. Press `V` to select or move.
+Use `[` and `]` for size, `⌘Z` and `⇧⌘Z` for undo and redo, `⌘D` to duplicate and `Delete` to remove a selection.
 
-### Local Development Build & Launch
-```bash
-# Auto-detects your Developer ID Application or Apple Development signing identity
-# (or copy Config/LocalSigning.xcconfig.example), builds CCX.app, installs to
-# /Applications/CCX.app, and launches via LaunchServices:
-./scripts/build-and-run.sh
+### Scroll Capture
 
-# Optional flags:
-./scripts/build-and-run.sh --build-only --no-bump
-```
+The document keeps keyboard focus while you scroll. A plain `Esc` cancels even then. Focus the capture
+controls to use the keys below. They take focus automatically at the bottom or height limit.
 
-### Running Unit Tests
-```bash
-# One-command local verification (secret check, shell lint, git diff check, and all 5 SwiftPM test suites):
-./scripts/verify-all.sh
+| Keys | Action |
+| --- | --- |
+| `Space` | Start or pause automatic scrolling |
+| `Return`, `⌘C` or `T` | Finish and pin, copy or recognize text |
+| `⌘S` or `⇧⌘S` | Save As or Quick Save |
+| `Esc` or `⌘W` | Cancel |
 
-# Include Release build compilation and host app unit tests (CCXTests):
-./scripts/verify-all.sh --build
+### Floating pins
 
-# Or run each SwiftPM package suite individually:
-for pkg in CCXCore CCXAnnotate CCXCapture CCXPin CCXRecord; do
-  swift test --package-path "Packages/$pkg"
-done
-```
+Right-click a pin for thumbnail and click-through controls. Use **Unlock Click-Through** from the CCX menu
+to make pins interactive again.
 
-### Local Git Hooks
-Enable the repository's `pre-commit` and `pre-push` secret/local-config checks once per clone with `git config core.hooksPath .githooks`.
-See [SECURITY.md](SECURITY.md) for details on what the hooks verify and how to run `./scripts/check-secrets.sh --all`.
+| Keys or gesture | Action |
+| --- | --- |
+| `E`, `Space` or double-click an image | Open the annotation toolbar. Press `E` or `Space` to finish. A number selects a tool directly. `T` runs OCR. |
+| `E` or `T` on text | Toggle text selection. Use `⌘A` to select all and `⌘C` to copy. |
+| Pinch, scroll or `+` / `-` | Zoom. `⌘+` and `⌘-` also work. Scroll over a drawing tool to adjust thickness. |
+| `⌥` or `⌃` with scroll | Adjust opacity |
+| `0` or `⌘0` | Reset zoom. Add `Shift` to reset all transforms and opacity. |
+| `R` or `⇧R` | Rotate clockwise or counterclockwise by 90° |
+| `H` or `V` outside annotation | Flip horizontally or vertically |
+| Arrows | Move the pin. Hold `Shift` for 10-point steps. |
+| `⌘C`, `⌘D` | Copy or duplicate the pin. The active editor can act on the selection instead. |
+| `⌘S` or `⇧⌘S` | Save As or Quick Save PNG |
+| `Esc` | Exit help, text selection or the active edit before closing the pin. Unsaved annotations can prompt for a decision. |
+| `⌘W` | Commit pending annotations and close. You can also hover over a pin and click its top-left close button. |
 
-### Public Release Packaging (Universal Binary + Hardened Runtime)
-```bash
-# Bump version in project.yml when preparing a release:
-./scripts/bump-version.sh patch
+### Screen recording
 
-# Build signed Universal Binary (arm64 + x86_64), verify dylibs/codesign/entitlements,
-# and emit dist/CCX-<version>-macOS-universal.{dmg,zip} + dist/SHA256SUMS.txt:
-./scripts/package-release.sh
+| Phase | Controls |
+| --- | --- |
+| Ready | Arrows move the region. `⌥` with arrows resizes it. `⌘A` selects the display. `S` or the Snip shortcut returns to the same selection. |
+| Start | `Return` or `Space` starts recording or skips the optional three-second countdown. `Esc` cancels a border adjustment first. |
+| Recording or paused | Use the recording controls or CCX menu to pause, resume, stop or discard. The optional global Record shortcut stops recording. Keyboard focus stays in the recorded app. |
+| Completed | `Return` or `⇧⌘S` saves immediately. `⌘R` saves and reveals in Finder. `⌘C` copies the file. `⌘S` opens Save As. Cancelling the dialog keeps the recording available. |
 
-# Optional: notarize, staple, re-verify codesign, and fail-closed spctl using keychain profile or 0600 .env:
-./scripts/package-release.sh --notarize "CCX-Notary"
-./scripts/package-release.sh --notarize-env
+Pausing suspends microphone capture. Discarding after two seconds of recording, during finalization or after
+completion requires confirmation. In the completed controls, `Esc` or `⌘W` requests discard.
 
-# Optional: pin CCX_MANIFEST_SIGNING_PUBLIC_KEY in untracked Config/LocalSigning.xcconfig
-# and emit an offline Ed25519 signature (dist/SHA256SUMS.txt.sig) using a 0600/0400 local key
-# (package-release.sh fails closed if the keypair does not match Info.plist):
-./scripts/package-release.sh --notarize-env --sign-manifest-key ~/.config/ccx/release-ed25519.pem
-```
+## Building from source
 
----
+Use Xcode 26 or later with Swift 6, the macOS 26+ SDK and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+The local checks use Python 3. Run commands from the repository root. Enable the Git checks once per clone with
+`git config core.hooksPath .githooks`.
+
+| Goal | Command |
+| --- | --- |
+| Verify documentation and release history locally | `python3 scripts/check-docs.py` |
+| Check secrets, scripts, docs, diffs and all five packages | `./scripts/verify-all.sh` |
+| Also build Release and run the host tests | `./scripts/verify-all.sh --build` |
+| Compile Release without restarting CCX or changing the build number | `./scripts/build-and-run.sh --release --build-only --no-bump` |
+| Install and launch a local Release build | `./scripts/build-and-run.sh --release` |
+
+The install command quits running CCX and replaces `/Applications/CCX.app`. Save work first.
+`--no-install` still relaunches the app. `--build-only` still advances the build unless paired with `--no-bump`.
+
+See [AGENTS.md](AGENTS.md) for package tests and versioning, [local signing settings](Config/LocalSigning.xcconfig.example)
+for identity configuration and [release packaging](SECURITY.md#release-packaging) for signed distribution.
 
 ## License
 

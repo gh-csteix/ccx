@@ -1,22 +1,25 @@
 #!/usr/bin/env bash
-# Generates CCX.xcodeproj, builds CCX.app with a stable signing identity,
-# replaces /Applications/CCX.app, and launches it through LaunchServices so
-# TCC grants are tracked cleanly by bundle ID.
+# Generates CCX.xcodeproj and builds CCX.app. By default, quits the running
+# app, replaces /Applications/CCX.app and launches it through LaunchServices.
 #
 # Usage: scripts/build-and-run.sh [--build-only] [--no-install] [--no-bump] [--release]
 #
-# Versioning:
-#   Automatically increments CURRENT_PROJECT_VERSION in project.yml by +1 before
-#   each build (pass --no-bump to keep the current build number). Use
-#   scripts/bump-version.sh <patch|minor|major|X.Y.Z> to update MARKETING_VERSION.
+# Options
+#   --build-only  Stop before quitting, installing or launching CCX.
+#   --no-install  Quit CCX and launch the build product without installing it.
+#   --no-bump     Keep the build number. Otherwise a successful build writes
+#                 the incremented number to project.yml, even with --build-only.
+#   --release     Use Release instead of the default Debug configuration.
 #
-# Signing (first match wins):
-#   1. DEVELOPMENT_TEAM environment variable.
-#   2. Config/LocalSigning.xcconfig (untracked) when it defines DEVELOPMENT_TEAM.
-#   3. The OU (Team ID) of the installed "Apple Development" certificate.
-#   4. Ad-hoc signing ("-") with a warning: TCC grants will not persist.
+# For a dry Release build use --release --build-only --no-bump.
+# Use scripts/bump-version.sh to change MARKETING_VERSION separately.
 #
-# Host note: Keychain signing, /Applications install, and `open` require an unsandboxed shell.
+# Signing
+#   CODE_SIGN_IDENTITY overrides automatic selection. Otherwise prefer
+#   Developer ID Application, then Apple Development. DEVELOPMENT_TEAM or
+#   Config/LocalSigning.xcconfig can specify the certificate's team OU.
+#   Ad-hoc fallback cannot preserve macOS permission grants across builds.
+#   Use the host for Keychain signing, installation and launch.
 
 set -euo pipefail
 

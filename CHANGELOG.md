@@ -1,20 +1,34 @@
 # Changelog
 
-All notable changes to **CCX (Control · Command · X)** are documented in this file.
+Entries describe each version at the time of the change. See the [user guide](README.md) for current
+shortcuts and defaults, [security and privacy](SECURITY.md) for data handling and
+[ReleaseNotes.json](App/Resources/ReleaseNotes.json) for the bilingual notes bundled with CCX.
+
+## Unreleased
+
+- The Resource Usage guide now describes the selected history policy and update schedule.
+  It shows measured memory and cache sizes without implying live CPU or network readings.
 
 ## [0.13.6] - 2026-12-14
 
 ### Privacy
 
-- Updates default to Offline on first launch and on upgrade from the old preferences. Choose Manual, Auto-Check or Auto-Install to allow GitHub requests. Local release notes remain available.
-- CCX clipboard writes stay on this Mac. Private Clipboard markers are on by default. The pin tile reads only advertised types for external content until you request a pin.
-- Quick Save uses Pictures for snips and Movies/CCX for recordings by default. Remembered folders and file imports skip network mounts, common cloud storage roots, placeholders and symlinks.
-- Saved PNGs and recordings use owner-only permissions on supported volumes. Capture logs omit geometry, IDs, timestamps and raw error descriptions.
+- Updates now default to **Offline** on first launch and when migrating legacy preferences.
+  Choose **Manual** to check GitHub on demand or an automatic mode for daily checks.
+  Switching back to Offline cancels pending update work. Release notes remain available offline.
+- Copies stay on this Mac, including OCR results, selected text and recording files.
+  Private Clipboard markers default on. The menu defers reading external content until you request a pin.
+- Quick Save defaults to Pictures for snips and Movies/CCX for recordings. Remembered folders and clipboard
+  file imports skip network mounts, known cloud roots, placeholders and symlinks. Save As honors your choice.
+- Saved PNGs and recordings use owner-only permissions on supporting volumes, including when replacing a file.
+  Capture logs omit geometry, window IDs, timing and raw error descriptions.
 
 ### Performance and reliability
 
-- Reuse validated private previews to restore large disk-backed snips. Expire history on the next deadline and recheck after wake or a clock change.
-- Preserve prior history during startup captures, failed index replacements and memory pressure from new full-resolution images.
+- Recent Snips restores large captures from validated local previews. Copy, pin, OCR and export use the originals.
+- The 24-hour policy schedules the next expiration and rechecks after wake or clock changes.
+  Opening the menu no longer triggers routine scans of temporary recording files.
+- Earlier originals survive captures during startup, failed index writes and memory pressure from new images.
 
 ## [0.13.5] - 2026-12-14
 
@@ -39,7 +53,8 @@ All notable changes to **CCX (Control · Command · X)** are documented in this 
 ### Improved
 
 - In-app updates now recognize CCX releases at both `lizhichaox/ccx` and `gh-csteix/ccx`, including GitHub redirects to the same repository ID. Manifest signature, archive, and Developer ID checks remain in place.
-- Install this version before the repository moves. If an earlier version cannot check for updates after the move, download the latest universal DMG from the [CCX releases page](https://github.com/lizhichaox/ccx/releases/latest), quit CCX, and replace the app in Applications.
+- Older builds can reject the repository redirect. If affected, quit CCX and replace the copy in Applications
+  with the universal build from [CCX releases](https://github.com/gh-csteix/ccx/releases/latest).
 
 ## [0.13.2] - 2026-12-10
 

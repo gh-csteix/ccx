@@ -1,45 +1,115 @@
-# Security Policy
+# Security and privacy
 
-## Supported Versions
+CCX supports the latest release in the current minor series on macOS 15 and later, on Apple silicon and Intel.
+Earlier releases do not receive separate security patches.
 
-Security updates are provided for the latest release in the current minor series:
+## Report a vulnerability
 
-| Version | Supported | Platform Requirement |
-| --- | --- | --- |
-| Latest minor release | Yes | macOS 15.0 Sequoia or later (`arm64` / `x86_64`) |
-| Older releases | No | — |
+Send a [private vulnerability report](https://github.com/gh-csteix/ccx/security/advisories/new).
+Keep sensitive details out of public issues. Include the CCX version and build, macOS version, steps to
+reproduce, expected behavior and impact. Use synthetic examples. Remove private captures, clipboard data,
+personal paths, credentials and signing material from attachments.
 
-## Security & Privacy Architecture
+## What stays on this Mac
 
-CCX is designed with a minimal attack surface and local-first privacy:
+CCX uses ScreenCaptureKit for capture and Apple Vision for OCR. Image editing, pin display, audio mixing
+and video encoding run locally. CCX has no account service, analytics, telemetry, built-in crash reporter
+or content upload endpoint. Capture and recording logs use fixed messages that omit user content, coordinates,
+window IDs, frame dimensions, timing and raw system errors.
 
-- **100% Native Apple Frameworks**: Built exclusively with Swift 6 and system Apple frameworks (AppKit, SwiftUI, ScreenCaptureKit, Metal/CoreImage, AVFoundation/VideoToolbox, Apple Vision, Compression, CryptoKit, and Security) with **zero third-party runtime dependencies**.
-- **Local processing.** CCX processes screenshots, Vision OCR, pins and recordings on this Mac. The app has no analytics, telemetry, upload service or built-in crash reporter. Capture logs contain fixed diagnostic messages and exclude coordinates, window IDs, frame sizes, timing and raw OS errors. macOS diagnostic reporting, local processes, keyboard services and third-party software remain outside this policy.
-- **File-Descriptor-Anchored Private Storage (`PrivateFileSecurity`)**: All private directories and files (recent snip history in `~/Library/Caches/com.lizhichaox.ccx/RecentSnips`, temporary recordings, per-session `AVAssetWriter` staging subdirectories, and `CCXPasteboard` caches) are guarded via `PrivateFileSecurity` (and matching `O_NOFOLLOW` / `O_CLOEXEC` opens across `RecordingFileSecurity`, `AtomicFileWriter`, and `ClipboardImageCodec`) using open directory descriptors (`O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`), `openat`, `fstat` / `fstatat(AT_SYMLINK_NOFOLLOW)`, `fchmod` (`0700` directories, `0600` files with permission self-healing on open descriptors), `st_nlink == 1` hard-link guards, `unlinkat`, and `renameat` atomic file replacement.
-- **Zero-Residue Recording Spool & Privacy Policies**:
-  - Streaming `GIF89a` capture opens a `0600` spool file, immediately enables `F_NOCACHE`, and unlinks its directory entry via `unlinkat` while retaining only the open file descriptor (zero page-cache pollution, zero lingering path, automatic kernel reclamation on crash).
-  - **History.** Clear on Quit keeps snip history in memory. Don't Save disables history. Selecting either clears the disk cache. Persisted large snips use private PNG previews bounded to 160 pixels per side and 128 KiB. The manifest ties them to the original file version and a SHA-256 digest. Cache eviction, expiration and clearing include previews. A preview never substitutes for a missing original. Private file modes limit other accounts on supporting file systems. They do not encrypt data or isolate programs running as the same user.
-  - **Expiration.** The 24-hour policy schedules the earliest outstanding expiration and rechecks after wake, clock changes and relaunch. Startup discards expired records before decoding. Temporary clipboard recordings have their own expiration task. Cleanup depends on the app running and the file system accepting removals.
-  - **Clipboard.** CCX writes with `NSPasteboard.ContentsOptions.currentHostOnly`. The separate Private Clipboard preference defaults on and adds `org.nspasteboard.TransientType` and `org.nspasteboard.ConcealedType` to each item. These conventions are advisory. Local apps with pasteboard access can read copied data. CCX skips external items with either marker, reads only advertised types for passive pin badges and resolves external payloads on explicit pin actions. Clearing owned clipboard contents checks the current revision first. Annotation field editors use the same writer and disable automatic text completion and Writing Tools.
-  - **Exports.** Quick Save defaults to Pictures and Movies/CCX. Reusable folders and clipboard file imports are checked against the cached mount table, file descriptors, known cloud roots, symlink and placeholder flags, and ubiquitous item metadata. Quick Save and Save As create owner-only files on supporting volumes. Save As honors the user's explicit location. Backup software, arbitrary third-party sync roots, inherited access-control lists and recipients of intentional exports are outside CCX's control.
-  - `PermissionManager.resetTCCPermission(_:)` is scoped strictly to `Bundle.main.bundleIdentifier` and executes `/usr/bin/tccutil` with a minimal sanitized environment (`PATH=/usr/bin:/bin:/usr/sbin:/sbin`, `LC_ALL=C`); `AppRelauncher` likewise launches `/bin/sh` with the same sanitized environment and positional arguments only (`$1`, `$2`).
-- **Verified updates.** The default mode is Offline, including on upgrade from legacy preferences. An absent or unrecognized update mode disables metadata requests, downloads and installs. Offline and Manual create no background check task. Manual requires a click on Check. Auto-Check requests daily metadata and Auto-Install also permits staging and installation. Returning to Offline cancels pending work. The updater uses an ephemeral session, a constant `CCX-Updater` user agent, no cookie or credential storage and no URL cache. GitHub can see connection metadata such as IP addresses and requested release paths when enabled. Update checks connect only over HTTPS to an allowlisted set of GitHub Releases hosts and CCX repository release paths (with redirect-loop caps, header stripping across redirects, `api.github.com` redirects restricted to the latest release of `lizhichaox/ccx`, `gh-csteix/ccx` or repository ID `1467289876` and blocked on asset/manifest fetches, anti-downgrade version enforcement, and fail-closed startup disabling if `CFBundleShortVersionString` is unparseable). Every update undergoes:
-  - Optional fail-closed offline Ed25519 manifest verification (`SHA256SUMS.txt.sig` verified via `CryptoKit.Curve25519.Signing.PublicKey` over `SHA256SUMS.txt` bytes prior to downloading or extracting `.zip`, configured at build time via `Info.plist` `CCXManifestSigningPublicKey` / `$(CCX_MANIFEST_SIGNING_PUBLIC_KEY)`), followed by streaming SHA-256 verification against conflict-free `SHA256SUMS.txt` manifests
-  - Pre-extraction ZIP validation (`AppUpdateArchiveValidator`): strict extra-field allowlist (permitting only standard Unix/timestamp fields emitted by `ditto` while rejecting `0x0001` ZIP64, `0x7075` Info-ZIP Unicode Path, and unknown fields), sorted disjoint Local File Header spans with zero unvalidated slack bytes (`cdEndOffset == foundEOCDOffset`), APFS NFC/NFD and case-insensitive duplicate path shadowing checks, path traversal / symlink / special-file / setuid checks, and bounded 64 KB streaming DEFLATE inflation verification via Apple's `Compression` framework (`COMPRESSION_ZLIB`) before bounded-timeout `/usr/bin/ditto` extraction with a sanitized environment
-  - Apple `Security` framework code-signature verification (`SecStaticCodeCheckValidity`): Developer ID certificate chain, matching Bundle ID (preferring the running app's signed identity) and Team ID, Hardened Runtime, strict entitlements allowlist (`com.apple.security.device.audio-input` and `com.apple.security.app-sandbox = false` only, rejecting `get-task-allow`, `disable-library-validation`, `allow-dyld-environment-variables`, `allow-unsigned-executable-memory`, `allow-jit`, and any unexpected key), trusted secure timestamp (`kSecCodeInfoTimestamp`), certificate revocation checks (`kSecCSEnforceRevocationChecks` — failing closed on explicit revocation while tolerating unreachable offline probes), and Apple Notarization validation (`notarized` requirement)
-  - `/Applications` TOCTOU mitigation: fresh signature re-verification immediately before quit-time staging, followed by a detached `/bin/sh` swap helper launched with a sanitized minimal environment and positional arguments only (`$1`–`$7`, zero shell interpolation) that waits for process exit and enforces staged bundle ownership (`[ -O "$staged" ]`) and `/usr/bin/codesign --verify --deep --strict -R "=$req" -- "$staged"` (matching Developer ID, Bundle ID, Team ID, expected `CFBundleShortVersionString`, and excluding debug/Hardened-Runtime escape entitlements) before rollback-safe atomic replacement and relaunch
+Screen recording permission enables capture. Accessibility is optional for element detection, automatic scrolling
+and intercepting pinch gestures over pins. Microphone permission applies to narration. The app runs outside the
+macOS App Sandbox. Permission resets target CCX's own bundle ID. Relaunch and reset helpers use a restricted
+environment. OS diagnostics, keyboard services and other apps have separate privacy controls.
 
-## Local Development & Release Guardrails
+### Clipboard and history
 
-- Enable the repository's built-in `pre-commit` and `pre-push` secret/local-config checks once per clone with `git config core.hooksPath .githooks`. These hooks run `scripts/check-secrets.sh` to block local env/signing files, credential file extensions (`.p8`, `.p12`, `.pfx`, `.pem`, `.key`, `.cer`, `.crt`, `.der`, `.asc`, `.gpg`, `.mobileprovision`, `.jks`, `.keystore`), hardcoded credentials or local home paths, and exact values from untracked `.env` or `Config/LocalSigning.xcconfig` files from being committed or pushed. Run `./scripts/check-secrets.sh --all` anytime to audit all tracked files.
-- `scripts/package-release.sh` fails closed when `.env`, App Store Connect `.p8` keys, or optional Ed25519 manifest signing keys (`--sign-manifest-key` / `CCX_MANIFEST_SIGNING_KEY`) are symlinks or have permissions wider than `600`/`400`, verifies that the Ed25519 signing key's derived public key matches `CCXManifestSigningPublicKey` in the built `Info.plist` when embedded, anchors `"Developer ID Application:"` certificate lookups, re-runs `codesign --verify --deep --strict` after notarization stapling, and fails closed on `spctl` Gatekeeper assessment whenever notarization is enabled.
+- CCX requests `.currentHostOnly` for clipboard writes, including OCR, selected text, colors and recording files.
+  **Private Clipboard** defaults on and adds `org.nspasteboard.TransientType` and `org.nspasteboard.ConcealedType`.
+  These markers ask other apps to skip an item. Apps with clipboard access can ignore them.
+- The menu reads advertised types for external items. Explicit pinning resolves the content and skips items with
+  either private marker. Annotation editors disable automatic text completion and Writing Tools.
+- OCR and recording copies check for newer clipboard revisions before replacing content. **Clear Snip History**
+  in Settings clears a clipboard item only while CCX still owns it. The explicit **Clear clipboard** command
+  clears the system clipboard regardless of origin. See [all clearing controls](README.md#privacy-and-storage).
+- **Clear on Quit** keeps snip history in memory. **Don't Save** disables it. Selecting either removes disk-backed
+  snip history. On normal quit both also clear temporary clipboard recordings and any clipboard item still
+  owned by CCX. These modes allow temporary files during recording and file copying.
+- Up to five recently closed pins can be reopened within the session, subject to memory limits. This list is
+  independent of Recent Snips. Clear Snip History in Settings also clears the reopen list.
 
-## Reporting a Vulnerability
+### Local files and cleanup
 
-If you discover a security vulnerability in CCX, **please do not open a public GitHub issue**.
+| Location | Contents and lifetime |
+| --- | --- |
+| `~/Library/Caches/com.lizhichaox.ccx/RecentSnips` | Cache for Keep Last 20 and Clear After 24h. Includes a metadata index, PNG originals and optional previews. |
+| `$TMPDIR/CCXRecordings` | Temporary outputs and writer staging. Launch cleanup targets inactive entries older than one hour. |
+| `$TMPDIR/CCXPasteboard` | Temporary recording files used by Copy File. Cleanup retains at most three and applies the selected retention policy. |
+| `$TMPDIR/CCXUpdates` | Private update staging. CCX cleans up unused staging on termination and prunes stale directories. |
+| `~/Pictures` and `~/Movies/CCX` | Default Quick Save locations. Saved exports remain until you remove them. |
 
-Instead, please disclose it privately through GitHub Security Advisories:
+**Expiration.** Under Clear After 24h, CCX schedules the earliest pending expiration and rechecks on wake,
+clock changes and relaunch. Expired snips are skipped before decoding. Clipboard recordings have their own
+deadline even when there are no snips. Cleanup depends on CCX running and the file system accepting removal.
+Caches can disappear earlier. CCX does not promise secure erasure or removal of backups.
 
-- **GitHub Security Advisories**: https://github.com/lizhichaox/ccx/security/advisories/new
+**Previews.** Large snips can use a preview of at most 160 pixels per side and 128 KiB. CCX checks the original
+file version and the preview's SHA-256 digest against the index. It needs the original to copy, pin, recognize
+or export a snip. Expiration, eviction and history clearing remove corresponding previews.
 
-Please include as much detail as possible to help reproduce and assess the report (affected CCX version, macOS version, reproduction steps, and potential impact). Reports will be acknowledged promptly and addressed in an upcoming patch release.
+**File access.** Private storage uses directory descriptors, no-follow opens, ownership checks and restrictions
+on hard links. Private directories use `0700` and files use `0600`. The GIF spool requests `F_NOCACHE` and
+unlinks its file while keeping the descriptor open. Exported PNGs and recordings use owner-only modes on
+supporting volumes, including replacement files. File modes provide no encryption or isolation from processes
+running as the same user. File system ACLs and backup services can affect who has access.
+
+**Destinations.** CCX checks remembered destinations and clipboard file imports against local mounts, known cloud
+roots, symlinks, file placeholders and macOS ubiquitous item metadata. An explicit Save As can write to a share
+or synced folder. CCX cannot identify every third-party sync location or control a file after export.
+
+## Update verification
+
+The default is **Offline**, including when a preference is absent, unrecognized or from the legacy updater.
+Offline disables checks, downloads and installation. Switching back cancels update work and clears prepared
+updates. Manual checks require a click. Only the [automatic modes](README.md#updates) schedule daily checks.
+
+When enabled, the updater uses an ephemeral HTTPS session, a fixed `CCX-Updater` user agent and no cookie,
+credential or URL cache storage. GitHub can see the source IP and requested release paths. Requests contain
+no screenshots, recognized text, file paths from the user's Mac, clipboard contents or recordings.
+
+1. **Source.** The initial metadata request uses `lizhichaox/ccx` for compatibility. `AppUpdateURLPolicy` accepts
+   the latest-release API paths for that name, `gh-csteix/ccx` and repository ID `1467289876`. It checks request,
+   redirect and response URLs against the allowed GitHub hosts and paths. Redirects are limited to five.
+   Asset and manifest fetches cannot redirect to the API. An invalid local version disables updates.
+   Only newer versions qualify.
+2. **Manifest and download.** When `CCXManifestSigningPublicKey` is pinned, CCX verifies the detached Ed25519
+   signature `SHA256SUMS.txt.sig` over the exact bytes of `SHA256SUMS.txt` before downloading the ZIP.
+   Missing or invalid signatures fail verification in pinned builds. CCX always verifies the archive against
+   an unambiguous SHA-256 entry using a streaming hash.
+3. **Archive.** Before extraction, CCX checks entry paths, normalized and case-insensitive collisions, file
+   types, permissions, local header spans and size limits. It rejects symlinks, ZIP64, unsupported extra fields,
+   overlaps and unaccounted bytes. DEFLATE validation is streamed. Extraction runs with a timeout.
+4. **App identity.** CCX checks the Developer ID chain, bundle ID, team, expected version, Hardened Runtime,
+   permitted entitlements, trusted timestamp and Apple notarization. It rejects explicit revocation and
+   cryptographic failures. An unreachable revocation service can trigger offline signature verification.
+5. **Replacement.** CCX rechecks the app before staging beside the target. After exit, a helper verifies
+   ownership and the signed app requirement, including version and forbidden entitlements, before replacement.
+   An unwritable or translocated installation can require manual replacement in Applications.
+
+## Release packaging
+
+Use a Developer ID Application identity and the certificate's team OU. Configure local settings from
+[the signing example](Config/LocalSigning.xcconfig.example). Keep `.env`, `Config/LocalSigning.xcconfig`,
+credentials and private keys untracked. Use regular, non-symlink files with `0600` or `0400` permissions for
+the notarization environment file, API key and manifest signing key.
+
+- Run `./scripts/verify-all.sh --build` before packaging. Enable the [local Git checks](README.md#building-from-source)
+  to scan staged and pushed changes. `./scripts/check-secrets.sh --all` audits tracked files.
+- `./scripts/package-release.sh` builds signed universal DMG and ZIP artifacts and a checksum manifest by default.
+  Use a fresh `--out-dir` for each version. Packaging does not publish a release.
+- For notarization, choose `--notarize <keychain-profile>` or `--notarize-env`. Both submit artifacts to Apple,
+  staple accepted tickets and require Gatekeeper assessment. Ad-hoc builds are for local packaging tests only.
+- For pinned updates set `CCX_MANIFEST_SIGNING_PUBLIC_KEY` to the base64 Ed25519 public key. Supply the private
+  key locally through `--sign-manifest-key <path>` or `CCX_MANIFEST_SIGNING_KEY`. The script checks the key pair
+  when a pin is embedded and a key is supplied. Verify the detached signature against the **previously distributed**
+  app's pin, both artifact hashes and the extracted app before publishing the archives, manifest and signature together.
