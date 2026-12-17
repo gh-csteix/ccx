@@ -324,8 +324,11 @@ public final class ScrollImageStitcher {
                                      commitBottom: usableBottom, dy: dy)
         let span = detectedStickyRight == 0 ? detectedRightScrollbarSpan : nil
         guard let strip = previous.cropCGImage(
-            yStart: previousStart, height: seam - previousStart, cleaningRightScrollbar: span,
-            cleanFrameYStart: max(0, detectedStickyTop - 2)
+            yStart: previousStart,
+            height: seam - previousStart,
+            cleaningRightScrollbar: span,
+            cleanFrameYStart: max(0, detectedStickyTop - 2),
+            colorSpace: resolvedOutputColorSpace()
         ) else { return .misaligned }
         committedSlices.append(strip)
         currentSlicesHeight += strip.height
@@ -341,14 +344,18 @@ public final class ScrollImageStitcher {
     private func frontierTail(forPreview: Bool = false) -> CGImage? {
         guard let frame = frontierFrame else { return nil }
         let span = detectedStickyRight == 0 ? detectedRightScrollbarSpan : nil
+        let colorSpace = resolvedOutputColorSpace()
         if forPreview, span == nil {
             // The frame stays live throughout preview drawing, so the crop may share its storage.
-            let fullImage = frame.cropCGImage(yStart: 0, height: frame.height)
+            let fullImage = frame.cropCGImage(yStart: 0, height: frame.height, colorSpace: colorSpace)
             return fullImage?.cropping(to: CGRect(x: 0, y: frontierRows.lowerBound, width: width, height: frontierRows.count))
         }
         return frame.cropCGImage(
-            yStart: frontierRows.lowerBound, height: frontierRows.count, cleaningRightScrollbar: span,
-            cleanFrameYEnd: frame.height - max(0, detectedStickyBottom - 2)
+            yStart: frontierRows.lowerBound,
+            height: frontierRows.count,
+            cleaningRightScrollbar: span,
+            cleanFrameYEnd: frame.height - max(0, detectedStickyBottom - 2),
+            colorSpace: colorSpace
         )
     }
 
@@ -428,8 +435,13 @@ public final class ScrollImageStitcher {
 
     /// Composites all committed slices into a single tall `CGImage` preserving full resolution.
     public func buildFinalImage() -> CGImage? {
+        let colorSpace = resolvedOutputColorSpace()
         if committedSlices.isEmpty {
-            return initialFrame?.cropCGImage(yStart: 0, height: initialFrame?.height ?? 0)
+            return initialFrame?.cropCGImage(
+                yStart: 0,
+                height: initialFrame?.height ?? 0,
+                colorSpace: colorSpace
+            )
         }
 
         let totalHeight = totalStitchedHeight
@@ -440,7 +452,7 @@ public final class ScrollImageStitcher {
         guard let context = Self.makeOutputContext(
             width: width,
             height: totalHeight,
-            colorSpace: resolvedOutputColorSpace()
+            colorSpace: colorSpace
         ) else { return nil }
         context.interpolationQuality = .none
 
@@ -464,10 +476,11 @@ public final class ScrollImageStitcher {
         defer { clear() }
         if committedSlices.isEmpty {
             guard let initial = initialFrame else { return nil }
+            let colorSpace = resolvedOutputColorSpace()
             initialFrame = nil
             frontierFrame = nil
             cachedFrontierProfile = nil
-            return initial.cropCGImage(yStart: 0, height: initial.height)
+            return initial.cropCGImage(yStart: 0, height: initial.height, colorSpace: colorSpace)
         }
 
         let targetWidth = width
@@ -555,15 +568,17 @@ public final class ScrollImageStitcher {
             previewHeight = safeMaxHeight
         }
 
+        let colorSpace = resolvedOutputColorSpace()
         guard let context = Self.makeOutputContext(
             width: targetWidth,
             height: previewHeight,
-            colorSpace: resolvedOutputColorSpace()
+            colorSpace: colorSpace
         ) else { return nil }
         context.interpolationQuality = .low
 
         if committedSlices.isEmpty {
-            if let initial = initialFrame, let img = initial.cropCGImage(yStart: 0, height: initial.height) {
+            if let initial = initialFrame,
+               let img = initial.cropCGImage(yStart: 0, height: initial.height, colorSpace: colorSpace) {
                 let topInVisible = -visibleSourceStartY
                 let cgY = CGFloat(previewHeight) - (CGFloat(topInVisible + img.height) * scaleFactor)
                 context.draw(

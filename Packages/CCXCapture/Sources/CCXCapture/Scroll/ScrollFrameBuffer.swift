@@ -332,7 +332,11 @@ public struct ScrollFrameBuffer: Sendable {
     }
 
     /// Creates a compact `CGImage` containing only rows `[yStart, yStart + sliceHeight)`.
-    public func cropCGImage(yStart: Int, height sliceHeight: Int) -> CGImage? {
+    public func cropCGImage(
+        yStart: Int,
+        height sliceHeight: Int,
+        colorSpace: CGColorSpace? = nil
+    ) -> CGImage? {
         guard sliceHeight > 0, yStart >= 0, yStart <= height, sliceHeight <= height - yStart else { return nil }
         let (byteStart, startOverflow) = yStart.multipliedReportingOverflow(by: bytesPerRow)
         let (byteEnd, endOverflow) = (yStart + sliceHeight).multipliedReportingOverflow(by: bytesPerRow)
@@ -347,7 +351,7 @@ public struct ScrollFrameBuffer: Sendable {
             bitsPerComponent: 8,
             bitsPerPixel: 32,
             bytesPerRow: bytesPerRow,
-            space: resolvedColorSpace(),
+            space: colorSpace ?? resolvedColorSpace(),
             bitmapInfo: Self.canonicalBitmapInfo,
             provider: provider,
             decode: nil,

@@ -1637,4 +1637,148 @@ struct ScrollImageStitcherTests {
         let finalNoBar = try #require(noBarStitcher.buildFinalImage())
         #expect(try maxPixelChannelDiff(finalNoBar, fullBleedDoc, ignoringRightMargin: 0) == 0)
     }
+
+    @Test func preservesDisplayP3PixelsAcrossSlicesWithoutColorSeamWhenLaterFramesSkipColorSpaceExtraction() throws {
+        let displayP3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        let width = 360
+        let viewportH = 260
+        let shifts = [0, 80, 165, 250]
+        let docHeight = shifts.last! + viewportH
+        let gutterWidth = 36
+        let contentRight = width - gutterWidth
+
+        // Vivid Display P3 red `(255, 0, 0)` shifts dramatically (~21R / ~51G / ~35B) if mis-tagged as sRGB
+        // and drawn into a Display P3 CGContext. Use it across both the wide background and right gutter
+        // with deterministic textured rows in the interior so every scroll offset stitches accurately.
+        var docBytes = [UInt8](repeating: 255, count: width * docHeight * 4)
+        for y in 0..<docHeight {
+            let rowBase = y * width * 4
+            for x in 0..<width {
+                let idx = rowBase + x * 4
+                let block = y / 16
+                let stripe = (x / 11 + y / 7 + block * 5) % 5
+                if x < contentRight, x >= 40, stripe == 0, x % 17 < 10 {
+                    docBytes[idx] = UInt8((y * 67 + x * 7) & 0xFF)
+                    docBytes[idx + 1] = UInt8((y * 29 + block * 37) & 0xFF)
+                    docBytes[idx + 2] = UInt8((y * 41 + x * 11) & 0xFF)
+                } else {
+                    // Vivid Display P3 red in canonical 32BGRA: B=0, G=0, R=255, X=255.
+                    docBytes[idx] = 0
+                    docBytes[idx + 1] = 0
+                    docBytes[idx + 2] = 255
+                }
+                docBytes[idx + 3] = 255
+            }
+        }
+        let docProvider = try #require(CGDataProvider(data: Data(docBytes) as CFData))
+        let p3Doc = try #require(CGImage(
+            width: width,
+            height: docHeight,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: displayP3,
+            bitmapInfo: ScrollFrameBuffer.canonicalBitmapInfo,
+            provider: docProvider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        ))
+
+        func makeP3PixelBuffer(
+            scrollY: Int,
+            scrollbarXRange: Range<Int>? = nil,
+            scrollbarYRange: Range<Int>? = nil
+        ) throws -> CVPixelBuffer {
+            var pb: CVPixelBuffer?
+            let attrs: [String: Any] = [kCVPixelBufferBytesPerRowAlignmentKey as String: 256]
+            #expect(CVPixelBufferCreate(
+                kCFAllocatorDefault,
+                width,
+                viewportH,
+                kCVPixelFormatType_32BGRA,
+                attrs as CFDictionary,
+                &pb
+            ) == kCVReturnSuccess)
+            let pixelBuffer = try #require(pb)
+            CVBufferSetAttachment(pixelBuffer, kCVImageBufferCGColorSpaceKey, displayP3, .shouldPropagate)
+            CVPixelBufferLockBaseAddress(pixelBuffer, [])
+            defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+            let dstBase = try #require(CVPixelBufferGetBaseAddress(pixelBuffer)).assumingMemoryBound(to: UInt8.self)
+            let dstBPR = CVPixelBufferGetBytesPerRow(pixelBuffer)
+            let srcBPR = width * 4
+            docBytes.withUnsafeBytes { raw in
+                guard let srcBase = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                for y in 0..<viewportH {
+                    dstBase.advanced(by: y * dstBPR)
+                        .update(from: srcBase.advanced(by: (scrollY + y) * srcBPR), count: srcBPR)
+                }
+            }
+            if let xRange = scrollbarXRange, let yRange = scrollbarYRange {
+                for y in max(0, yRange.lowerBound)..<min(viewportH, yRange.upperBound) {
+                    for x in max(0, xRange.lowerBound)..<min(width, xRange.upperBound) {
+                        let px = y * dstBPR + x * 4
+                        dstBase[px] = 95
+                        dstBase[px + 1] = 95
+                        dstBase[px + 2] = 100
+                        dstBase[px + 3] = 255
+                    }
+                }
+            }
+            return pixelBuffer
+        }
+
+        // 1. Standard crop path: Frame 0 extracts Display P3, Frames 1..3 skip ICC extraction (`extractColorSpace: false`).
+        let stitcher = ScrollImageStitcher(scale: 2)
+        for (idx, offset) in shifts.enumerated() {
+            let pb = try makeP3PixelBuffer(scrollY: offset)
+            let frame = try #require(ScrollFrameBuffer(pixelBuffer: pb, extractColorSpace: idx == 0))
+            if idx == 0 {
+                #expect(frame.colorSpaceName == (CGColorSpace.displayP3 as String))
+            } else {
+                #expect(frame.colorSpaceName == nil && frame.iccProfileData == nil)
+            }
+            #expect(stitcher.append(frame))
+        }
+
+        let preview = try #require(stitcher.buildPreviewImage(maxWidth: width, maxHeight: docHeight))
+        #expect(preview.colorSpace?.name == CGColorSpace.displayP3)
+        let final = try #require(stitcher.buildFinalImage())
+        #expect(final.colorSpace?.name == CGColorSpace.displayP3)
+        #expect(try maxPixelChannelDiff(final, p3Doc) == 0)
+
+        // Spot-check vivid P3 red pixels across Slice 0, Slice 1, Slice 2, and frontier tail (zero color seam).
+        let finalBuf = try #require(ScrollFrameBuffer(cgImage: final))
+        finalBuf.bgraData.withUnsafeBytes { raw in
+            let ptr = raw.baseAddress!.assumingMemoryBound(to: UInt8.self)
+            for y in [20, 180, 290, 460] {
+                let px = y * finalBuf.bytesPerRow + 12 * 4
+                #expect(ptr[px] == 0 && ptr[px + 1] == 0 && ptr[px + 2] == 255)
+            }
+        }
+
+        let consumed = try #require(stitcher.consumeAndBuildFinalImage())
+        #expect(consumed.colorSpace?.name == CGColorSpace.displayP3)
+        #expect(try maxPixelChannelDiff(consumed, p3Doc) == 0)
+
+        // 2. Scrollbar-cleaned crop overload also inherits Display P3 on Frames 1..3 with `extractColorSpace: false`.
+        let barStitcher = ScrollImageStitcher(scale: 2)
+        let barX = (width - 14)..<(width - 4)
+        for (idx, (offset, thumbTop)) in zip(shifts, [20, 75, 130, 175]).enumerated() {
+            let pb = try makeP3PixelBuffer(
+                scrollY: offset,
+                scrollbarXRange: barX,
+                scrollbarYRange: thumbTop..<min(viewportH - 6, thumbTop + 60)
+            )
+            let frame = try #require(ScrollFrameBuffer(pixelBuffer: pb, extractColorSpace: idx == 0))
+            #expect(barStitcher.append(frame))
+        }
+        #expect(barStitcher.detectedRightScrollbarSpan != nil)
+        let cleanedFinal = try #require(barStitcher.buildFinalImage())
+        #expect(cleanedFinal.colorSpace?.name == CGColorSpace.displayP3)
+        #expect(try maxPixelChannelDiff(cleanedFinal, p3Doc, ignoringRightMargin: 0) == 0)
+        let cleanedConsumed = try #require(barStitcher.consumeAndBuildFinalImage())
+        #expect(cleanedConsumed.colorSpace?.name == CGColorSpace.displayP3)
+        #expect(try maxPixelChannelDiff(cleanedConsumed, p3Doc, ignoringRightMargin: 0) == 0)
+    }
 }

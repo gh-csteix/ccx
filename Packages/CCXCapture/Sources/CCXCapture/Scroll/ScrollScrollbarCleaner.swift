@@ -199,10 +199,11 @@ extension ScrollFrameBuffer {
         height sliceHeight: Int,
         cleaningRightScrollbar span: ScrollRightScrollbarSpan?,
         cleanFrameYStart: Int = 0,
-        cleanFrameYEnd: Int? = nil
+        cleanFrameYEnd: Int? = nil,
+        colorSpace: CGColorSpace? = nil
     ) -> CGImage? {
         guard let span else {
-            return cropCGImage(yStart: yStart, height: sliceHeight)
+            return cropCGImage(yStart: yStart, height: sliceHeight, colorSpace: colorSpace)
         }
         guard sliceHeight > 0, yStart >= 0, yStart <= height, sliceHeight <= height - yStart else { return nil }
         let (byteStart, startOverflow) = yStart.multipliedReportingOverflow(by: bytesPerRow)
@@ -215,7 +216,7 @@ extension ScrollFrameBuffer {
               span.cleanRange.lowerBound >= 3,
               span.cleanRange.upperBound <= width
         else {
-            return cropCGImage(yStart: yStart, height: sliceHeight)
+            return cropCGImage(yStart: yStart, height: sliceHeight, colorSpace: colorSpace)
         }
 
         // Make an independent mutable copy of just this slice so the source buffer stays unmodified.
@@ -299,7 +300,7 @@ extension ScrollFrameBuffer {
             bitsPerComponent: 8,
             bitsPerPixel: 32,
             bytesPerRow: bytesPerRow,
-            space: resolvedColorSpace(),
+            space: colorSpace ?? resolvedColorSpace(),
             bitmapInfo: Self.canonicalBitmapInfo,
             provider: provider,
             decode: nil,
