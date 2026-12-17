@@ -1,6 +1,71 @@
 {
   "entries": [
     {
+      "version": "0.13.8",
+      "date": "2026-12-17",
+      "summary": {
+        "en": "Capture detection, P3 scroll color, and focus fixes",
+        "zhHans": "修复截屏识别、长截图偏色与浮窗焦点问题"
+      },
+      "sections": [
+        {
+          "kind": "fixed",
+          "items": [
+            {
+              "title": {
+                "en": "Hover detection behind hidden windows",
+                "zhHans": "跳过不可捕获的窗口"
+              },
+              "detail": {
+                "en": "Windows that opt out of screen capture no longer leave invisible hover boxes, interfere with sub-element highlights, or block rounded-corner detection on visible windows behind them.",
+                "zhHans": "禁止被截屏的窗口不再留下空白悬停框、干扰同应用其他窗口的元素识别，也不会误挡后方可见窗口的圆角检测。"
+              }
+            },
+            {
+              "title": {
+                "en": "Scroll Capture Display P3 color and height limit",
+                "zhHans": "长截图 Display P3 色彩与高度上限"
+              },
+              "detail": {
+                "en": "Stitched scroll captures preserve Display P3 colors consistently across all slices, stop capturing and release frame buffers immediately at the height limit, and prevent late stream errors from aborting an export.",
+                "zhHans": "修复广色域屏幕长截图第二屏起偏色的问题；达到高度上限时立即停止采集并释放缓冲，同时避免延迟报错中断正在导出的长图。"
+              }
+            },
+            {
+              "title": {
+                "en": "Shift-square resizing and capture edge cases",
+                "zhHans": "Shift 等比缩放与截屏边缘交互"
+              },
+              "detail": {
+                "en": "Shift-constrained square selections and annotations no longer collapse at screen edges, display matching handles exact screen boundaries, and switching annotation tools cancels an active drag cleanly.",
+                "zhHans": "修复按住 Shift 靠近屏幕右/上边缘绘制或调整正方形选区或标注时塌缩的问题；修复屏幕边缘命中判定，切换标注工具时自动结束未完成拖拽。"
+              }
+            },
+            {
+              "title": {
+                "en": "Thumbnail pins and modal focus behavior",
+                "zhHans": "缩略图贴图待机与弹窗焦点"
+              },
+              "detail": {
+                "en": "Thumbnail pins no longer keep trackpad pinch monitors active when idle. Discard confirmations on pins and recordings block stray clicks, avoid focus theft while finalizing, and restore focus to your previous app. Recordings also cancel cleanly if a display disconnects during startup and skip redundant pause updates.",
+                "zhHans": "仅剩缩略图贴图时自动移除双指捏合监听以降低待机开销；优化贴图与录屏放弃确认框的防误触及焦点恢复，录屏启动期断屏自动取消，快速暂停/继续不再重复触发配置更新。"
+              }
+            },
+            {
+              "title": {
+                "en": "Permissions, Release Notes retry, and menu bar",
+                "zhHans": "权限探测、更新重试与菜单栏细节"
+              },
+              "detail": {
+                "en": "Cancelled or timed-out Screen Recording checks no longer overwrite a valid permission state, Retry in Release Notes re-checks after a failed check, menu bar copies report expired snips, due 24-hour history prunes before opening the popover, Settings fallback alerts stay over full-screen Spaces, and localization lookups are cached.",
+                "zhHans": "取消或超时的录屏权限探测不再误置无效状态；更新记录横幅检查失败时点击重试可重新检查；菜单栏复制过期截屏会正确提示，打开弹窗前先清理到期记录，设置确认框兼容全屏空间，并缓存多语言包查找。"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "0.13.7",
       "date": "2026-12-14",
       "summary": {

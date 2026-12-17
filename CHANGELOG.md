@@ -4,6 +4,17 @@ Entries describe each version at the time of the change. See the [user guide](RE
 shortcuts and defaults, [security and privacy](SECURITY.md) for data handling and
 [ReleaseNotes.json](App/Resources/ReleaseNotes.json) for the bilingual notes bundled with CCX.
 
+## [0.13.8] - 2026-12-17
+
+### Fixed
+
+- Smart window detection, hover highlighting, and adaptive rounded-corner occlusion ignore windows marked `kCGWindowSharingNone` (omitted from screen capture by WindowServer), letting hover pass through to visible windows underneath. Tier 2 Accessibility sub-element targeting suppresses probes behind same-process non-shareable windows, and live silhouette validation rejects windows that opt out mid-snip.
+- Scroll Capture now propagates the Display P3 output color space into Frame 2+ crops and scrollbar-cleaned slices to eliminate wide-gamut color seams, stops `SCStream` and drains the BGRA buffer pool immediately upon hitting the height limit (including during startup), and ignores late startup or stream errors once export has started.
+- Shift-constrained square selections and annotations choose the inward direction with available room so drawing or resizing along `maxX` or `maxY` bounds no longer collapses to zero size; display matching handles inclusive `maxX`/`maxY` boundaries, and switching annotation tools cancels any in-flight drag.
+- Thumbnail pins no longer keep trackpad pinch monitors or the optional `CGEventTap` active when no interactive pin is visible, releasing active pinch sessions immediately on collapse.
+- Pin and recording confirmation dialogs stay focused without stray interaction: pin panels disable `worksWhenModal` during "Discard Annotations?", recording finalization no longer steals focus from "Discard Recording?", confirming discard restores focus to the previous app, display loss during recording startup cancels immediately, and rapid pause/resume toggles coalesce redundant stream configuration updates.
+- Cancelled or timed-out live Screen Recording probes preserve existing permission verification state instead of poisoning it to denied; the Release Notes update banner's Retry button re-runs an update check when checking failed; copying an expired snip from the menu bar reports `.unavailable`; 24-hour history prunes before syncing the popover; Settings fallback confirmation alerts use `[.canJoinAllSpaces, .fullScreenAuxiliary]`; and `CCXL10n` caches resolved `.lproj` bundles.
+
 ## [0.13.7] - 2026-12-14
 
 This public release includes the changes from local test builds 0.13.4 through 0.13.6.
