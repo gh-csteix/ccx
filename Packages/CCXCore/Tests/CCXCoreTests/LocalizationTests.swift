@@ -499,4 +499,64 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(CCXL10n.loadPreferredLanguage(from: defaults), .system)
         XCTAssertEqual(CCXL10n.currentLanguage, CCXL10n.systemLanguage)
     }
+
+    func testResourceBundleCacheHandlesLiveLanguageSwitchingAndMissingFallback() throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ccx-l10n-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let enDir = rootDir.appendingPathComponent("en.lproj", isDirectory: true)
+        let zhDir = rootDir.appendingPathComponent("zh-Hans.lproj", isDirectory: true)
+        try FileManager.default.createDirectory(at: enDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: zhDir, withIntermediateDirectories: true)
+
+        try "\"Offline\" = \"Offline\";\n".write(
+            to: enDir.appendingPathComponent("Privacy.strings"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try "\"Offline\" = \"离线\";\n".write(
+            to: zhDir.appendingPathComponent("Privacy.strings"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let syntheticBundle = try XCTUnwrap(Bundle(url: rootDir))
+        let cache = CCXL10n.LocalizedBundleCache(baseBundle: syntheticBundle)
+
+        // Live switching between `en` and `zh-Hans` resolves the right cached `.lproj` bundle.
+        CCXL10n.withLanguageForTesting(.en) {
+            XCTAssertEqual(cache.resource("Offline", table: "Privacy", language: CCXL10n.currentLanguage), "Offline")
+        }
+        CCXL10n.withLanguageForTesting(.zhHans) {
+            XCTAssertEqual(cache.resource("Offline", table: "Privacy", language: CCXL10n.currentLanguage), "离线")
+        }
+        CCXL10n.withLanguageForTesting(.en) {
+            XCTAssertEqual(cache.resource("Offline", table: "Privacy", language: CCXL10n.currentLanguage), "Offline")
+        }
+
+        // Repeated lookups reuse the exact cached `Bundle` instance per language.
+        let enBundle = try XCTUnwrap(cache.bundle(for: .en))
+        let zhBundle = try XCTUnwrap(cache.bundle(for: .zhHans))
+        XCTAssertTrue(enBundle === cache.bundle(for: .en))
+        XCTAssertTrue(zhBundle === cache.bundle(for: .zhHans))
+        XCTAssertFalse(enBundle === zhBundle)
+
+        // Missing `.lproj` lookups cache the miss cleanly and fall back to the key.
+        let emptyDir = rootDir.appendingPathComponent("empty", isDirectory: true)
+        try FileManager.default.createDirectory(at: emptyDir, withIntermediateDirectories: true)
+        let emptyBundle = try XCTUnwrap(Bundle(url: emptyDir))
+        let emptyCache = CCXL10n.LocalizedBundleCache(baseBundle: emptyBundle)
+        XCTAssertNil(emptyCache.bundle(for: .en))
+        XCTAssertNil(emptyCache.bundle(for: .zhHans))
+        XCTAssertEqual(emptyCache.resource("Fallback Key", table: "Privacy", language: .en), "Fallback Key")
+
+        // Public `CCXL10n.resource(_:table:)` safely handles live switches even when the test runner lacks `.lproj`.
+        CCXL10n.withLanguageForTesting(.en) {
+            XCTAssertEqual(CCXL10n.resource("UnmatchedKey", table: "NonExistentTable"), "UnmatchedKey")
+        }
+        CCXL10n.withLanguageForTesting(.zhHans) {
+            XCTAssertEqual(CCXL10n.resource("UnmatchedKey", table: "NonExistentTable"), "UnmatchedKey")
+        }
+    }
 }

@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import Darwin
 import Foundation
+import os
 @testable import CCXCore
 import XCTest
 
@@ -338,6 +339,110 @@ final class ClipboardAndProcessHardeningTests: XCTestCase {
         let elapsed = Date().timeIntervalSince(start)
         XCTAssertFalse(liveGranted)
         XCTAssertLessThan(elapsed, 1.0)
+    }
+
+    @MainActor
+    func testVerifyScreenRecordingLiveTimeoutPreservesExistingOverrideAndNil() async {
+        defer { PermissionManager.resetScreenRecordingOverrideForTesting() }
+
+        // 1. Starting from `nil`, a timed-out probe must leave the override `nil` and fall back to preflight.
+        PermissionManager.resetScreenRecordingOverrideForTesting()
+        let preflight = PermissionManager.currentStatus().screenRecording
+        let rawTimeoutResult = await PermissionManager.probeLiveShareableDisplays(timeout: .milliseconds(40)) {
+            try? await Task.sleep(for: .seconds(10))
+            return false
+        }
+        XCTAssertNil(rawTimeoutResult)
+
+        let timeoutFromNil = await PermissionManager.verifyScreenRecordingLive(timeout: .milliseconds(40)) {
+            try? await Task.sleep(for: .seconds(10))
+            return false
+        }
+        XCTAssertNil(PermissionManager.liveScreenRecordingOverrideForTesting)
+        XCTAssertEqual(timeoutFromNil, preflight)
+        XCTAssertEqual(PermissionManager.currentStatus().screenRecording, preflight)
+
+        // 2. Starting from an existing `true` override, a timeout must not poison it to `false`.
+        PermissionManager.setScreenRecordingVerified(true)
+        let timeoutFromTrue = await PermissionManager.verifyScreenRecordingLive(timeout: .milliseconds(40)) {
+            try? await Task.sleep(for: .seconds(10))
+            return false
+        }
+        XCTAssertEqual(PermissionManager.liveScreenRecordingOverrideForTesting, true)
+        XCTAssertTrue(timeoutFromTrue)
+        XCTAssertTrue(PermissionManager.currentStatus().screenRecording)
+
+        // 3. Definite non-cancelled probe results still update the override normally.
+        let definiteFalse = await PermissionManager.verifyScreenRecordingLive(timeout: .seconds(2)) {
+            false
+        }
+        XCTAssertEqual(PermissionManager.liveScreenRecordingOverrideForTesting, false)
+        XCTAssertFalse(definiteFalse)
+        XCTAssertFalse(PermissionManager.currentStatus().screenRecording)
+
+        let definiteTrue = await PermissionManager.verifyScreenRecordingLive(timeout: .seconds(2)) {
+            true
+        }
+        XCTAssertEqual(PermissionManager.liveScreenRecordingOverrideForTesting, true)
+        XCTAssertTrue(definiteTrue)
+        XCTAssertTrue(PermissionManager.currentStatus().screenRecording)
+    }
+
+    @MainActor
+    func testVerifyScreenRecordingLiveCancellationPreservesExistingOverrideAndNil() async {
+        defer { PermissionManager.resetScreenRecordingOverrideForTesting() }
+
+        // 1. Cancelling an in-flight probe must preserve an existing `true` override.
+        PermissionManager.setScreenRecordingVerified(true)
+        let startedTrue = AsyncStream<Void>.makeStream()
+        let taskFromTrue = Task { @MainActor in
+            await PermissionManager.verifyScreenRecordingLive(timeout: .seconds(5)) {
+                startedTrue.continuation.yield()
+                startedTrue.continuation.finish()
+                try? await Task.sleep(for: .seconds(10))
+                return false
+            }
+        }
+        for await _ in startedTrue.stream { break }
+        taskFromTrue.cancel()
+        let cancelledFromTrue = await taskFromTrue.value
+        XCTAssertEqual(PermissionManager.liveScreenRecordingOverrideForTesting, true)
+        XCTAssertTrue(cancelledFromTrue)
+        XCTAssertTrue(PermissionManager.currentStatus().screenRecording)
+
+        // 2. Cancelling an in-flight probe from `nil` must keep `nil` and return preflight.
+        PermissionManager.resetScreenRecordingOverrideForTesting()
+        let preflight = PermissionManager.currentStatus().screenRecording
+        let startedNil = AsyncStream<Void>.makeStream()
+        let taskFromNil = Task { @MainActor in
+            await PermissionManager.verifyScreenRecordingLive(timeout: .seconds(5)) {
+                startedNil.continuation.yield()
+                startedNil.continuation.finish()
+                try? await Task.sleep(for: .seconds(10))
+                return false
+            }
+        }
+        for await _ in startedNil.stream { break }
+        taskFromNil.cancel()
+        let cancelledFromNil = await taskFromNil.value
+        XCTAssertNil(PermissionManager.liveScreenRecordingOverrideForTesting)
+        XCTAssertEqual(cancelledFromNil, preflight)
+        XCTAssertEqual(PermissionManager.currentStatus().screenRecording, preflight)
+
+        // 3. Even a pre-cancelled task whose probe would return `false` must not poison a `true` override.
+        PermissionManager.setScreenRecordingVerified(true)
+        let probeRan = OSAllocatedUnfairLock(initialState: false)
+        let preCancelledTask = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await PermissionManager.verifyScreenRecordingLive(timeout: .seconds(5)) {
+                probeRan.withLock { $0 = true }
+                return false
+            }
+        }
+        let preCancelledResult = await preCancelledTask.value
+        XCTAssertFalse(probeRan.withLock { $0 })
+        XCTAssertEqual(PermissionManager.liveScreenRecordingOverrideForTesting, true)
+        XCTAssertTrue(preCancelledResult)
     }
 
     func testSnipHistoryRemoveAllChildrenRemovesOwnedSubdirsAndUnlinksSymlinksSafely() throws {

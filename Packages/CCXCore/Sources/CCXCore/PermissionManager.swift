@@ -79,6 +79,10 @@ public enum PermissionManager {
         liveScreenRecordingOverride = granted
     }
 
+    static var liveScreenRecordingOverrideForTesting: Bool? {
+        liveScreenRecordingOverride
+    }
+
     static func resetScreenRecordingOverrideForTesting() {
         liveScreenRecordingOverride = nil
     }
@@ -390,10 +394,23 @@ public enum PermissionManager {
     /// Probes ScreenCaptureKit directly (bounded by a 5-second wall-clock timeout) so both fresh
     /// macOS 15+ grants (stale-false preflight) and mid-session revocations (stale-true preflight)
     /// are detected accurately without hanging on an unresponsive WindowServer.
+    /// Timeouts and cancellations leave any prior `liveScreenRecordingOverride` intact.
     public static func verifyScreenRecordingLive() async -> Bool {
-        let granted = await hasLiveShareableDisplays(timeout: .seconds(5))
-        liveScreenRecordingOverride = granted
-        return granted
+        await verifyScreenRecordingLive(timeout: .seconds(5), probe: nil)
+    }
+
+    internal static func verifyScreenRecordingLive(
+        timeout: Duration,
+        probe: (@Sendable () async -> Bool)? = nil
+    ) async -> Bool {
+        if !Task.isCancelled,
+           let granted = await probeLiveShareableDisplays(timeout: timeout, probe: probe),
+           !Task.isCancelled
+        {
+            liveScreenRecordingOverride = granted
+            return granted
+        }
+        return currentStatus().screenRecording
     }
 
     /// Triggers the system Screen Recording prompt (first call only). Returns the current
@@ -440,11 +457,11 @@ public enum PermissionManager {
         open("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
     }
 
-    nonisolated internal static func hasLiveShareableDisplays(
+    nonisolated internal static func probeLiveShareableDisplays(
         timeout: Duration = .seconds(5),
         probe: (@Sendable () async -> Bool)? = nil
-    ) async -> Bool {
-        let result = await withTimeoutRace(timeout: timeout) {
+    ) async -> Bool? {
+        await withTimeoutRace(timeout: timeout) {
             if let probe {
                 return await probe()
             }
@@ -452,10 +469,19 @@ public enum PermissionManager {
                 let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
                 return !content.displays.isEmpty
             } catch {
+                if error is CancellationError || Task.isCancelled {
+                    return nil
+                }
                 return false
             }
         }
-        return result ?? false
+    }
+
+    nonisolated internal static func hasLiveShareableDisplays(
+        timeout: Duration = .seconds(5),
+        probe: (@Sendable () async -> Bool)? = nil
+    ) async -> Bool {
+        await probeLiveShareableDisplays(timeout: timeout, probe: probe) ?? false
     }
 
     private static func open(_ string: String) {

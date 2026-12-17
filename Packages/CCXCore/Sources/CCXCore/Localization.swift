@@ -78,11 +78,61 @@ public enum CCXL10n {
         )
     )
 
+    /// Thread-safe per-language cache for resolved `.lproj` bundles so repeated UI renders
+    /// do not re-scan bundle URLs on the main thread.
+    internal final class LocalizedBundleCache: Sendable {
+        private enum Entry: Sendable {
+            case found(Bundle)
+            case missing
+        }
+
+        private let baseBundle: Bundle
+        private let entries = OSAllocatedUnfairLock<[CCXLanguage: Entry]>(initialState: [:])
+
+        init(baseBundle: Bundle) {
+            self.baseBundle = baseBundle
+        }
+
+        func bundle(for language: CCXLanguage) -> Bundle? {
+            if let cached = entries.withLock({ $0[language] }) {
+                switch cached {
+                case .found(let bundle): return bundle
+                case .missing: return nil
+                }
+            }
+
+            let resolved: Bundle? = baseBundle
+                .url(forResource: language.rawValue, withExtension: "lproj")
+                .flatMap(Bundle.init(url:))
+            let entry: Entry = resolved.map(Entry.found) ?? .missing
+
+            return entries.withLock { cache -> Bundle? in
+                if let existing = cache[language] {
+                    switch existing {
+                    case .found(let bundle): return bundle
+                    case .missing: return nil
+                    }
+                }
+                cache[language] = entry
+                return resolved
+            }
+        }
+
+        func resource(_ key: String, table: String, language: CCXLanguage) -> String {
+            guard let bundle = bundle(for: language) else { return key }
+            return bundle.localizedString(forKey: key, value: key, table: table)
+        }
+    }
+
+    private static let mainBundleCache = LocalizedBundleCache(baseBundle: .main)
+
     /// Read from the app's localized resources while honoring the in-app language override.
     public static func resource(_ key: String, table: String) -> String {
-        guard let url = Bundle.main.url(forResource: currentLanguage.rawValue, withExtension: "lproj"),
-              let bundle = Bundle(url: url) else { return key }
-        return bundle.localizedString(forKey: key, value: key, table: table)
+        mainBundleCache.resource(key, table: table, language: currentLanguage)
+    }
+
+    internal static func cachedMainBundleForTesting(for language: CCXLanguage) -> Bundle? {
+        mainBundleCache.bundle(for: language)
     }
 
     /// Reads the persisted language preference from `userDefaults`, falling back to `.system`
