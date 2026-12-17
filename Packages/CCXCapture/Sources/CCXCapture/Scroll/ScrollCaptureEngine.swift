@@ -57,13 +57,21 @@ public final class ScrollCaptureEngine {
     private let streamQueue = DispatchQueue(label: "com.lizhichaox.ccx.scroll-stream", qos: .userInitiated)
     private var isStarted = false
     private var isStopped = false
+    private var hasStoppedStreamForLimit = false
 
     internal var isStoppedForTesting: Bool { isStopped }
+    internal var hasStoppedStreamForLimitForTesting: Bool { hasStoppedStreamForLimit }
+    internal var workerForTesting: ScrollStitchWorker { worker }
+    internal var onStopStreamForTesting: (() -> Void)?
 
-    public init(request: ScrollCaptureRequest, fallbackInitialImage: CGImage, generatesPreview: Bool = true) {
+    public convenience init(request: ScrollCaptureRequest, fallbackInitialImage: CGImage, generatesPreview: Bool = true) {
+        self.init(request: request, fallbackInitialImage: fallbackInitialImage, generatesPreview: generatesPreview, maxTotalHeight: 32_000)
+    }
+
+    internal init(request: ScrollCaptureRequest, fallbackInitialImage: CGImage, generatesPreview: Bool = true, maxTotalHeight: Int) {
         self.request = request
         self.fallbackInitialImage = fallbackInitialImage
-        self.worker = ScrollStitchWorker(scale: request.scale, generatesPreview: generatesPreview)
+        self.worker = ScrollStitchWorker(scale: request.scale, generatesPreview: generatesPreview, maxTotalHeight: maxTotalHeight)
     }
 
     /// Enables or disables live preview thumbnail generation on the stitch worker.
@@ -114,23 +122,7 @@ public final class ScrollCaptureEngine {
         config.minimumFrameInterval = CMTime(value: 1, timescale: 20)
         config.queueDepth = 3
 
-        let stitchWorker = self.worker
-        let handler = StreamOutputHandler(
-            worker: stitchWorker,
-            onProgress: { [weak self] progress in
-                Task { @MainActor [weak self] in
-                    guard let self, !self.isStopped else { return }
-                    self.emitProgress(progress)
-                }
-            },
-            onStreamError: { [weak self] error in
-                Task { @MainActor [weak self] in
-                    guard let self, !self.isStopped else { return }
-                    Self.logger.error("Scroll stream stopped with error")
-                    self.onError?(error)
-                }
-            }
-        )
+        let handler = makeStreamOutputHandler()
 
         let candidateStream = SCStream(filter: filter, configuration: config, delegate: handler)
         try candidateStream.addStreamOutput(handler, type: .screen, sampleHandlerQueue: streamQueue)
@@ -143,8 +135,8 @@ public final class ScrollCaptureEngine {
             throw error
         }
 
-        // Guard against `cancel()` or `finishAndBuildImage()` racing while `startCapture()` was in flight.
-        guard !isStopped else {
+        // Guard against `cancel()`, `finishAndBuildImage()`, or a height-limit stop racing while `startCapture()` was in flight.
+        guard !isStopped, !hasStoppedStreamForLimit else {
             try? candidateStream.removeStreamOutput(handler, type: .screen)
             try? await candidateStream.stopCapture()
             handler.drainBufferPool(close: true)
@@ -186,11 +178,49 @@ public final class ScrollCaptureEngine {
         onError = nil
         guard !isStopped else { return }
         isStopped = true
+        detachAndStopStreamAsync()
+    }
+
+    internal func startWithTestingOutput(bufferPool: ScrollBGRABufferPool = ScrollBGRABufferPool()) async -> StreamOutputHandler {
+        await worker.seedInitial(cgImage: fallbackInitialImage)
+        let handler = makeStreamOutputHandler(bufferPool: bufferPool)
+        streamOutput = handler
+        return handler
+    }
+
+    private func makeStreamOutputHandler(bufferPool: ScrollBGRABufferPool = ScrollBGRABufferPool()) -> StreamOutputHandler {
+        StreamOutputHandler(
+            worker: worker,
+            bufferPool: bufferPool,
+            onProgress: { [weak self] progress in
+                Task { @MainActor [weak self] in
+                    guard let self, !self.isStopped else { return }
+                    self.emitProgress(progress)
+                }
+            },
+            onStreamError: { [weak self] error in
+                Task { @MainActor [weak self] in
+                    self?.handleStreamError(error)
+                }
+            }
+        )
+    }
+
+    internal func handleStreamError(_ error: Error) {
+        guard !isStopped, !hasStoppedStreamForLimit else { return }
+        if worker.hasReachedHeightLimit {
+            stopActiveStreamForHeightLimit()
+            return
+        }
+        Self.logger.error("Scroll stream stopped with error")
+        onError?(error)
+    }
+
+    private func detachAndStopStreamAsync() {
         let activeStream = stream
         let activeOutput = streamOutput
         stream = nil
         streamOutput = nil
-        activeOutput?.drainBufferPool(close: true)
         if let activeStream {
             if let activeOutput {
                 try? activeStream.removeStreamOutput(activeOutput, type: .screen)
@@ -200,9 +230,20 @@ public final class ScrollCaptureEngine {
                 try? await streamBox.value.stopCapture()
             }
         }
+        activeOutput?.drainBufferPool(close: true)
+    }
+
+    private func stopActiveStreamForHeightLimit() {
+        guard !hasStoppedStreamForLimit else { return }
+        hasStoppedStreamForLimit = true
+        detachAndStopStreamAsync()
+        onStopStreamForTesting?()
     }
 
     private func emitProgress(_ progress: ScrollCaptureProgress) {
+        if progress.reachedLimit {
+            stopActiveStreamForHeightLimit()
+        }
         onProgress?(progress)
     }
 }
@@ -211,12 +252,13 @@ public final class ScrollCaptureEngine {
 
 /// Serial off-main stitcher owning `ScrollImageStitcher` on `queue`, with lock-protected
 /// slot reservation so `StreamOutputHandler` drops backpressured frames before copying pixels.
-private final class ScrollStitchWorker: @unchecked Sendable {
+internal final class ScrollStitchWorker: @unchecked Sendable {
     private static let logger = Logger(subsystem: "com.lizhichaox.ccx", category: "ScrollStitchWorker")
 
     private struct GateState: Sendable {
         var inFlightCount = 0
         var isCancelled = false
+        var reachedHeightLimit = false
         var generatesPreview: Bool
     }
 
@@ -229,8 +271,12 @@ private final class ScrollStitchWorker: @unchecked Sendable {
     private var consecutiveMisalignedCount = 0
     private var lastPreviewUptime: TimeInterval = 0
 
-    init(scale: CGFloat, generatesPreview: Bool = true) {
-        self.stitcher = ScrollImageStitcher(scale: scale)
+    var hasReachedHeightLimit: Bool {
+        gate.withLock { $0.reachedHeightLimit }
+    }
+
+    init(scale: CGFloat, generatesPreview: Bool = true, maxTotalHeight: Int = 32_000) {
+        self.stitcher = ScrollImageStitcher(scale: scale, maxTotalHeight: maxTotalHeight)
         self.gate = OSAllocatedUnfairLock(initialState: GateState(generatesPreview: generatesPreview))
     }
 
@@ -246,6 +292,8 @@ private final class ScrollStitchWorker: @unchecked Sendable {
                     self.consecutiveMisalignedCount = 0
                     self.lastPreviewUptime = 0
                     self.stitcher.seed(frame)
+                    let atLimit = self.stitcher.isAtHeightLimit
+                    self.gate.withLock { $0.reachedHeightLimit = atLimit }
                 }
                 continuation.resume()
             }
@@ -269,7 +317,7 @@ private final class ScrollStitchWorker: @unchecked Sendable {
     /// Reserves an in-flight stitching slot before allocating/copying `CVPixelBuffer` bytes.
     func tryReserveSlot() -> Bool {
         gate.withLock { state in
-            guard !state.isCancelled, state.inFlightCount < 2 else { return false }
+            guard !state.isCancelled, !state.reachedHeightLimit, state.inFlightCount < 2 else { return false }
             state.inFlightCount += 1
             return true
         }
@@ -293,7 +341,9 @@ private final class ScrollStitchWorker: @unchecked Sendable {
                 if self.stitcher.stitchedFrameCount <= 1 {
                     let previousSize = (self.stitcher.width, self.stitcher.totalStitchedHeight)
                     self.stitcher.seed(frame)
-                    if (self.stitcher.width, self.stitcher.totalStitchedHeight) != previousSize {
+                    let atLimit = self.stitcher.isAtHeightLimit
+                    self.gate.withLock { $0.reachedHeightLimit = atLimit }
+                    if atLimit || (self.stitcher.width, self.stitcher.totalStitchedHeight) != previousSize {
                         let progress = self.makeProgress(includePreview: true, forcePreview: true)
                         onUpdate(progress)
                     }
@@ -304,12 +354,16 @@ private final class ScrollStitchWorker: @unchecked Sendable {
             switch self.stitcher.appendWithResult(frame) {
             case .stitched:
                 self.consecutiveMisalignedCount = 0
+                if self.stitcher.isAtHeightLimit {
+                    self.gate.withLock { $0.reachedHeightLimit = true }
+                }
                 let progress = self.makeProgress(includePreview: true, forcePreview: self.stitcher.isAtHeightLimit)
                 onUpdate(progress)
             case .unchanged:
                 self.consecutiveMisalignedCount = 0
             case .atHeightLimit:
                 self.consecutiveMisalignedCount = 0
+                self.gate.withLock { $0.reachedHeightLimit = true }
                 let progress = self.makeProgress(includePreview: false, guidance: .none)
                 onUpdate(progress)
             case .misaligned, .dimensionMismatch:
@@ -377,7 +431,7 @@ private final class ScrollStitchWorker: @unchecked Sendable {
 // MARK: - SCStream Handler
 
 /// Bridges ScreenCaptureKit callbacks directly onto `ScrollStitchWorker` without bouncing frames through `@MainActor`.
-private final class StreamOutputHandler: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+internal final class StreamOutputHandler: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let worker: ScrollStitchWorker
     private let onProgress: @Sendable (ScrollCaptureProgress) -> Void
     private let onStreamError: @Sendable (Error) -> Void
@@ -385,14 +439,18 @@ private final class StreamOutputHandler: NSObject, SCStreamOutput, SCStreamDeleg
     private var hasExtractedColorSpace = false
     /// Serialized on `streamQueue`: pre-copy sampled-row fingerprint filter rejecting idle/blinking-cursor
     /// frames directly on the locked `CVPixelBuffer` with zero BGRA allocation or copy.
-    private let fingerprintFilter = ScrollPixelBufferFingerprintFilter()
+    private let fingerprintFilter: ScrollPixelBufferFingerprintFilter
+
+    internal var copiedFrameCountForTesting: Int { fingerprintFilter.copiedFrameCount }
 
     init(
         worker: ScrollStitchWorker,
+        bufferPool: ScrollBGRABufferPool = ScrollBGRABufferPool(),
         onProgress: @escaping @Sendable (ScrollCaptureProgress) -> Void,
         onStreamError: @escaping @Sendable (Error) -> Void
     ) {
         self.worker = worker
+        self.fingerprintFilter = ScrollPixelBufferFingerprintFilter(bufferPool: bufferPool)
         self.onProgress = onProgress
         self.onStreamError = onStreamError
     }
@@ -408,12 +466,12 @@ private final class StreamOutputHandler: NSObject, SCStreamOutput, SCStreamDeleg
               let status = SCFrameStatus(rawValue: statusRaw),
               status == .complete
         else { return }
+        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        processPixelBuffer(pixelBuffer)
+    }
 
+    internal func processPixelBuffer(_ pixelBuffer: CVPixelBuffer) {
         guard worker.tryReserveSlot() else { return }
-        guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
-            worker.releaseReservedSlot()
-            return
-        }
         switch fingerprintFilter.copyFrameIfChanged(
             pixelBuffer: pixelBuffer,
             extractColorSpace: !hasExtractedColorSpace
@@ -431,6 +489,10 @@ private final class StreamOutputHandler: NSObject, SCStreamOutput, SCStreamDeleg
     }
 
     func stream(_ stream: SCStream, didStopWithError error: any Error) {
+        onStreamError(error)
+    }
+
+    internal func simulateStreamErrorForTesting(_ error: any Error) {
         onStreamError(error)
     }
 }

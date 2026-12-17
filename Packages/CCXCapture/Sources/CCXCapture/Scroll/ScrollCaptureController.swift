@@ -318,7 +318,7 @@ final class ScrollCaptureController {
                     self.startAutoScroll()
                 }
             } catch {
-                guard let self, !self.isClosed, !Task.isCancelled else { return }
+                guard let self, !self.isClosed, !self.isFinishing, !Task.isCancelled else { return }
                 Self.logger.error("Failed to start scroll capture")
                 self.cancelWithError(error)
             }
@@ -331,7 +331,7 @@ final class ScrollCaptureController {
     }
 
     private func cancelWithError(_ error: Error) {
-        guard !isClosed else { return }
+        guard !isClosed, !isFinishing else { return }
         if ScreenSnapshotEngine.isPermissionDeniedError(error) {
             PermissionManager.setScreenRecordingVerified(false)
             tearDown(outcome: .permissionDenied)

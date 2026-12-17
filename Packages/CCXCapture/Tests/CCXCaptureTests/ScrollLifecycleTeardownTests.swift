@@ -1,8 +1,10 @@
 import AppKit
 import CCXCore
 import CoreGraphics
+import CoreVideo
 import Foundation
 import os
+import ScreenCaptureKit
 import Testing
 @testable import CCXCapture
 
@@ -625,5 +627,232 @@ struct ScrollLifecycleTeardownTests {
             reachedLimit: true
         ))
         #expect(hud.makeKeyCallCountForTesting == 2)
+    }
+
+    @Test func scrollCaptureEngineStopsStreamDrainsPoolRejectsSlotsAndIgnoresStopErrorAtHeightLimit() async throws {
+        let width = 320
+        let viewportH = 240
+        let maxHeight = 380
+        let docHeight = viewportH + 260
+
+        var docBytes = [UInt8](repeating: 255, count: width * docHeight * 4)
+        for y in 0..<docHeight {
+            let block = y / 16
+            for x in 0..<width {
+                let idx = (y * width + x) * 4
+                let stripe = (x / 11 + y / 7 + block * 5) % 5
+                if stripe == 0 && x % 17 < 10 {
+                    docBytes[idx] = UInt8((y * 67 + x * 7) & 0xFF)
+                    docBytes[idx + 1] = UInt8((y * 29 + block * 37) & 0xFF)
+                    docBytes[idx + 2] = UInt8((y * 41 + x * 11) & 0xFF)
+                } else {
+                    let base = UInt8(180 + ((y * 3 + x) % 60))
+                    docBytes[idx] = 240
+                    docBytes[idx + 1] = base &- UInt8((y % 13) * 3)
+                    docBytes[idx + 2] = base
+                }
+                docBytes[idx + 3] = 255
+            }
+        }
+        let docProvider = try #require(CGDataProvider(data: Data(docBytes) as CFData))
+        let docImage = try #require(CGImage(
+            width: width,
+            height: docHeight,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: ScrollFrameBuffer.canonicalBitmapInfo,
+            provider: docProvider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        ))
+        let initialImage = try #require(docImage.cropping(to: CGRect(x: 0, y: 0, width: width, height: viewportH)))
+
+        func makePixelBuffer(scrollY: Int) throws -> CVPixelBuffer {
+            var pb: CVPixelBuffer?
+            let attrs: [String: Any] = [kCVPixelBufferBytesPerRowAlignmentKey as String: 256]
+            #expect(CVPixelBufferCreate(
+                kCFAllocatorDefault,
+                width,
+                viewportH,
+                kCVPixelFormatType_32BGRA,
+                attrs as CFDictionary,
+                &pb
+            ) == kCVReturnSuccess)
+            let pixelBuffer = try #require(pb)
+            CVPixelBufferLockBaseAddress(pixelBuffer, [])
+            defer { CVPixelBufferUnlockBaseAddress(pixelBuffer, []) }
+            let dstBase = try #require(CVPixelBufferGetBaseAddress(pixelBuffer)).assumingMemoryBound(to: UInt8.self)
+            let dstBPR = CVPixelBufferGetBytesPerRow(pixelBuffer)
+            let srcBPR = width * 4
+            docBytes.withUnsafeBytes { raw in
+                guard let srcBase = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                for y in 0..<viewportH {
+                    dstBase.advanced(by: y * dstBPR)
+                        .update(from: srcBase.advanced(by: (scrollY + y) * srcBPR), count: srcBPR)
+                }
+            }
+            return pixelBuffer
+        }
+
+        let request = ScrollCaptureRequest(
+            displayID: 1,
+            displayFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            localRect: CGRect(x: 100, y: 100, width: CGFloat(width), height: CGFloat(viewportH)),
+            screenRect: CGRect(x: 100, y: 100, width: CGFloat(width), height: CGFloat(viewportH)),
+            scale: 1,
+            initialImage: initialImage
+        )
+
+        let pool = ScrollBGRABufferPool(maxPooledBuffers: 3)
+        let engine = ScrollCaptureEngine(
+            request: request,
+            fallbackInitialImage: initialImage,
+            generatesPreview: false,
+            maxTotalHeight: maxHeight
+        )
+        var stopStreamCalls = 0
+        var progressUpdates: [ScrollCaptureProgress] = []
+        var receivedErrors: [Error] = []
+        engine.onStopStreamForTesting = { stopStreamCalls += 1 }
+        engine.onProgress = { progressUpdates.append($0) }
+        engine.onError = { receivedErrors.append($0) }
+
+        let handler = await engine.startWithTestingOutput(bufferPool: pool)
+        let systemStopped = NSError(domain: SCStreamErrorDomain, code: SCStreamError.systemStoppedStream.rawValue)
+
+        // 1. Before hitting maxHeight, stream errors still surface normally.
+        handler.simulateStreamErrorForTesting(systemStopped)
+        for _ in 0..<40 where receivedErrors.isEmpty {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(receivedErrors.count == 1)
+        receivedErrors.removeAll()
+
+        // 2. Feed Frame 0 (re-seed) and Frame 1 (scrollY = 80): stitches normally, pool holds recycled buffer.
+        handler.processPixelBuffer(try makePixelBuffer(scrollY: 0))
+        handler.processPixelBuffer(try makePixelBuffer(scrollY: 80))
+        for _ in 0..<60 where !progressUpdates.contains(where: { $0.frameCount == 2 }) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(progressUpdates.last?.reachedLimit == false)
+        #expect(progressUpdates.last?.pixelHeight == viewportH + 80)
+        #expect(stopStreamCalls == 0)
+        #expect(!engine.hasStoppedStreamForLimitForTesting)
+        #expect(!engine.isStoppedForTesting)
+        #expect(pool.pooledCountForTesting >= 1)
+
+        // 3. Feed Frame 2 (scrollY = 170 -> capped at 380): triggers height limit, stops stream & drains pool.
+        handler.processPixelBuffer(try makePixelBuffer(scrollY: 170))
+        for _ in 0..<60 where !progressUpdates.contains(where: { $0.reachedLimit }) {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(progressUpdates.last?.reachedLimit == true)
+        #expect(progressUpdates.last?.pixelHeight == maxHeight)
+        #expect(stopStreamCalls == 1)
+        #expect(engine.hasStoppedStreamForLimitForTesting)
+        #expect(!engine.isStoppedForTesting)
+        #expect(pool.pooledCountForTesting == 0)
+        #expect(engine.workerForTesting.hasReachedHeightLimit)
+        #expect(!engine.workerForTesting.tryReserveSlot())
+
+        // 4. Further frames are rejected before copying BGRA bytes, and spurious SCStream stop errors are ignored.
+        let copiedAtLimit = handler.copiedFrameCountForTesting
+        handler.processPixelBuffer(try makePixelBuffer(scrollY: 260))
+        #expect(handler.copiedFrameCountForTesting == copiedAtLimit)
+        #expect(pool.pooledCountForTesting == 0)
+
+        handler.simulateStreamErrorForTesting(systemStopped)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(receivedErrors.isEmpty)
+
+        // 5. Worker remains intact so finishAndBuildImage() produces the full maxHeight stitched output.
+        let finalImage = try #require(await engine.finishAndBuildImage())
+        #expect(finalImage.width == width)
+        #expect(finalImage.height == maxHeight)
+        #expect(engine.isStoppedForTesting)
+
+        // 6. Re-seeding a ScrollStitchWorker resets reachedHeightLimit in GateState.
+        let worker = ScrollStitchWorker(scale: 1, generatesPreview: false, maxTotalHeight: 240)
+        await worker.seedInitial(cgImage: initialImage)
+        #expect(worker.hasReachedHeightLimit)
+        #expect(!worker.tryReserveSlot())
+
+        let smallerImage = try makeSolidImage(width: 200, height: 160)
+        await worker.seedInitial(cgImage: smallerImage)
+        #expect(!worker.hasReachedHeightLimit)
+        #expect(worker.tryReserveSlot())
+        worker.releaseReservedSlot()
+    }
+
+    @Test func scrollControllerLateStartupErrorDoesNotAbortInFlightFinish() async throws {
+        let initial = try makeSolidImage(width: 240, height: 180)
+        let request = ScrollCaptureRequest(
+            displayID: 1,
+            displayFrame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+            localRect: CGRect(x: 120, y: 160, width: 240, height: 180),
+            screenRect: CGRect(x: 120, y: 160, width: 240, height: 180),
+            scale: 1,
+            initialImage: initial
+        )
+
+        var outcomes: [SnipOutcome] = []
+        var starterEntered = false
+        var finishEntered = false
+        var releaseStart: CheckedContinuation<Void, Error>?
+        var releaseFinish: CheckedContinuation<CGImage?, Never>?
+
+        let controller = ScrollCaptureController(
+            request: request,
+            engineStarterForTesting: { _ in
+                try await withCheckedThrowingContinuation { continuation in
+                    starterEntered = true
+                    releaseStart = continuation
+                }
+            },
+            engineFinisherForTesting: {
+                await withCheckedContinuation { continuation in
+                    finishEntered = true
+                    releaseFinish = continuation
+                }
+            },
+            onFinish: { outcomes.append($0) }
+        )
+
+        controller.start(presentPanels: false)
+        for _ in 0..<40 where !starterEntered {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(starterEntered)
+
+        // User initiates Pin while engine.start() is still in flight.
+        let hud = try #require(controller.hudPanelForTesting)
+        hud.onPin?()
+        for _ in 0..<40 where !finishEntered {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(finishEntered)
+        #expect(outcomes.isEmpty)
+
+        // A late startup error (or engine stream error) must NOT abort the in-flight finish.
+        releaseStart?.resume(throwing: ScreenSnapshotError.captureFailed)
+        controller.engineForTesting.onError?(ScreenSnapshotError.captureFailed)
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(outcomes.isEmpty)
+        #expect(controller.hudPanelForTesting != nil)
+
+        // Completing the in-flight finish still delivers request.initialImage cleanly.
+        releaseFinish?.resume(returning: nil)
+        for _ in 0..<40 where outcomes.isEmpty {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(outcomes.count == 1)
+        guard case let .pin(result)? = outcomes.first else {
+            Issue.record("Expected .pin outcome after late startup error, got \(outcomes)")
+            return
+        }
+        #expect(result.image.width == initial.width && result.image.height == initial.height)
     }
 }
