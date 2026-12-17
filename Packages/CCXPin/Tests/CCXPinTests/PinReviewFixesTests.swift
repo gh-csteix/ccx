@@ -131,6 +131,82 @@ final class PinReviewFixesTests: XCTestCase {
         XCTAssertEqual(reactivateCalls, 0)
     }
 
+    func testDiscardAnnotationsModalDisablesAndRestoresWorksWhenModal() throws {
+        let img = try makePatternImage(width: 240, height: 160, seed: 11)
+        let panel = PinPanel(
+            content: .image(img, scale: 1),
+            frame: CGRect(x: 100, y: 100, width: 240, height: 160)
+        )
+        defer { panel.close() }
+
+        XCTAssertTrue(panel.worksWhenModal)
+        panel.showAnnotationToolbar(initialTool: .rectangle)
+        let doc = try XCTUnwrap(panel.annotationDocumentForTesting)
+        doc.commit(AnnotationItem(
+            kind: .rectangle(CGRect(x: 20, y: 20, width: 80, height: 50)),
+            style: AnnotationStyle(color: .red, size: .medium, mosaicMode: .pixelate)
+        ))
+
+        // 1. Keep Editing: worksWhenModal is false during modal and restored to true immediately afterward.
+        var worksWhenModalDuringKeep: Bool?
+        var nestedCancelCalls = 0
+        panel.confirmDiscardAnnotationsHandler = { [weak panel] in
+            worksWhenModalDuringKeep = panel?.worksWhenModal
+            // Re-entrant cancel while confirmation is in flight must be ignored.
+            nestedCancelCalls += 1
+            if nestedCancelCalls == 1 {
+                panel?.toolbarViewForTesting?.onAction?(.cancel)
+            }
+            return false
+        }
+        panel.toolbarViewForTesting?.onAction?(.cancel)
+        XCTAssertEqual(worksWhenModalDuringKeep, false)
+        XCTAssertEqual(nestedCancelCalls, 1)
+        XCTAssertTrue(panel.worksWhenModal)
+        XCTAssertTrue(panel.isToolbarVisible)
+
+        // 2. Preserves an existing false value instead of unconditionally forcing true.
+        panel.worksWhenModal = false
+        var worksWhenModalWhenInitiallyFalse: Bool?
+        panel.confirmDiscardAnnotationsHandler = { [weak panel] in
+            worksWhenModalWhenInitiallyFalse = panel?.worksWhenModal
+            return false
+        }
+        panel.toolbarViewForTesting?.onAction?(.cancel)
+        XCTAssertEqual(worksWhenModalWhenInitiallyFalse, false)
+        XCTAssertFalse(panel.worksWhenModal)
+
+        // 3. Discard: disables worksWhenModal during modal and restores true before closing toolbar.
+        panel.worksWhenModal = true
+        var worksWhenModalDuringDiscard: Bool?
+        panel.confirmDiscardAnnotationsHandler = { [weak panel] in
+            worksWhenModalDuringDiscard = panel?.worksWhenModal
+            return true
+        }
+        panel.toolbarViewForTesting?.onAction?(.cancel)
+        XCTAssertEqual(worksWhenModalDuringDiscard, false)
+        XCTAssertTrue(panel.worksWhenModal)
+        XCTAssertFalse(panel.isToolbarVisible)
+
+        // 4. Toolbar closed mid-modal still restores worksWhenModal via defer.
+        panel.showAnnotationToolbar(initialTool: .rectangle)
+        let doc2 = try XCTUnwrap(panel.annotationDocumentForTesting)
+        doc2.commit(AnnotationItem(
+            kind: .rectangle(CGRect(x: 30, y: 30, width: 60, height: 40)),
+            style: AnnotationStyle(color: .blue, size: .medium, mosaicMode: .pixelate)
+        ))
+        var worksWhenModalBeforeMidModalClose: Bool?
+        panel.confirmDiscardAnnotationsHandler = { [weak panel] in
+            worksWhenModalBeforeMidModalClose = panel?.worksWhenModal
+            panel?.closeToolbar(commit: false)
+            return false
+        }
+        panel.toolbarViewForTesting?.onAction?(.cancel)
+        XCTAssertEqual(worksWhenModalBeforeMidModalClose, false)
+        XCTAssertTrue(panel.worksWhenModal)
+        XCTAssertFalse(panel.isToolbarVisible)
+    }
+
     // MARK: - P1/P2: PinManager Slicing, Text Cap, CheatSheet SharingType & Rescue
 
     func testCloseAllPinsSlicesHistoryBeforePNGEncodeAndCapsTextAndRescuesCheatSheet() throws {

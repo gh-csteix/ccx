@@ -624,9 +624,19 @@ final class PinAnnotationController: NSObject {
     func requestCancelSession(on panel: PinPanel?) {
         guard isToolbarVisible, !isDiscardConfirmationInFlight else { return }
         if hasUncommittedSessionEdits || hasUnsavedInlineTextDraft {
-            isDiscardConfirmationInFlight = true
-            let confirmed = confirmDiscardAnnotationsHandler?() ?? Self.presentDiscardConfirmationAlert()
-            isDiscardConfirmationInFlight = false
+            let confirmed: Bool
+            do {
+                let previousWorksWhenModal = panel?.worksWhenModal
+                panel?.worksWhenModal = false
+                isDiscardConfirmationInFlight = true
+                defer {
+                    isDiscardConfirmationInFlight = false
+                    if let previousWorksWhenModal {
+                        panel?.worksWhenModal = previousWorksWhenModal
+                    }
+                }
+                confirmed = confirmDiscardAnnotationsHandler?() ?? Self.presentDiscardConfirmationAlert()
+            }
             guard isToolbarVisible else { return }
             guard confirmed else {
                 panel?.makeKey()
