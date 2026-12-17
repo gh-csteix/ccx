@@ -183,6 +183,7 @@ extension SmartElementDetector {
     ) -> ParsedWindowSnapshot {
         var regular: [DetectedWindow] = []
         var overlays: [OverlayWindowEntry] = []
+        var nonShareable: [NonShareableWindowEntry] = []
         var bundleIDCache: [pid_t: String?] = [:]
 
         func resolvedBundleID(for pid: pid_t) -> String? {
@@ -195,7 +196,7 @@ extension SmartElementDetector {
         }
 
         for info in list {
-            guard let window = parseWindowEntry(
+            guard let raw = parseRawWindowEntry(
                 info,
                 excludingPID: excludingPID,
                 excludingWindowIDs: excludingWindowIDs,
@@ -203,8 +204,20 @@ extension SmartElementDetector {
                 minimumSize: minimumSize
             ) else { continue }
 
-            let validOverlay = isValidCompositeOverlayGeometryAndLayer(window)
+            let window = raw.window
             let allowedRegular = isAllowedRegularWindow(window, screenFrames: screenFrames)
+            if raw.isCaptureExcluded {
+                if allowedRegular {
+                    nonShareable.append(NonShareableWindowEntry(
+                        ownerPID: window.ownerPID,
+                        frame: window.frame,
+                        zOrderIndex: regular.count
+                    ))
+                }
+                continue
+            }
+
+            let validOverlay = isValidCompositeOverlayGeometryAndLayer(window)
             // Skip bundle ID lookup completely for windows that fail both overlay and regular filters
             // (e.g. Dock, Menubar strips, ScreenSaver, tooltips, desktop layers).
             guard validOverlay || allowedRegular else { continue }
@@ -221,7 +234,38 @@ extension SmartElementDetector {
             }
         }
 
-        return ParsedWindowSnapshot(windows: regular, overlayWindows: overlays)
+        return ParsedWindowSnapshot(
+            windows: regular,
+            overlayWindows: overlays,
+            nonShareableWindows: nonShareable
+        )
+    }
+
+    private struct ParsedRawWindowEntry {
+        let window: DetectedWindow
+        let isCaptureExcluded: Bool
+    }
+
+    private enum ParsedSharingState {
+        case shareable
+        case excluded
+        case invalid
+    }
+
+    private nonisolated static func parseSharingState(_ info: [String: Any]) -> ParsedSharingState {
+        guard let rawValue = info[kCGWindowSharingState as String] as? NSNumber else {
+            return .shareable
+        }
+        guard rawValue.doubleValue.isFinite else {
+            return .invalid
+        }
+        return rawValue.intValue == Int(CGWindowSharingType.none.rawValue) ? .excluded : .shareable
+    }
+
+    /// Returns `true` when WindowServer marks a window `kCGWindowSharingNone` (omitted from screen captures)
+    /// or supplies an invalid non-finite sharing state.
+    nonisolated static func isCaptureExcluded(_ info: [String: Any]) -> Bool {
+        parseSharingState(info) != .shareable
     }
 
     private nonisolated static func parseWindowEntry(
@@ -231,6 +275,25 @@ extension SmartElementDetector {
         primaryScreenHeight: CGFloat,
         minimumSize: CGFloat
     ) -> DetectedWindow? {
+        guard let raw = parseRawWindowEntry(
+            info,
+            excludingPID: excludingPID,
+            excludingWindowIDs: excludingWindowIDs,
+            primaryScreenHeight: primaryScreenHeight,
+            minimumSize: minimumSize
+        ), !raw.isCaptureExcluded else {
+            return nil
+        }
+        return raw.window
+    }
+
+    private nonisolated static func parseRawWindowEntry(
+        _ info: [String: Any],
+        excludingPID: pid_t?,
+        excludingWindowIDs: Set<CGWindowID>,
+        primaryScreenHeight: CGFloat,
+        minimumSize: CGFloat
+    ) -> ParsedRawWindowEntry? {
         guard
             let number = (info[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
             let pid = (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
@@ -245,6 +308,8 @@ extension SmartElementDetector {
         guard !excludingWindowIDs.contains(windowID) else { return nil }
         if let alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue,
            !alpha.isFinite || alpha <= 0.01 { return nil }
+        let sharingState = parseSharingState(info)
+        guard sharingState != .invalid else { return nil }
         guard primaryScreenHeight.isFinite,
               minimumSize.isFinite,
               minimumSize >= 0,
@@ -257,12 +322,16 @@ extension SmartElementDetector {
               frame.size.width >= minimumSize,
               frame.size.height >= minimumSize
         else { return nil }
-        return DetectedWindow(
+        let window = DetectedWindow(
             windowID: windowID,
             ownerPID: pid,
             ownerName: ownerName,
             layer: layer,
             frame: frame
+        )
+        return ParsedRawWindowEntry(
+            window: window,
+            isCaptureExcluded: sharingState == .excluded
         )
     }
 

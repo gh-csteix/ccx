@@ -163,18 +163,30 @@ public enum ScreenSnapshotEngine {
         return DisplayCaptureSession(snapshots: snapshots, shareableWindows: shareableWindows)
     }
 
-    /// Reads the live Quartz bounds of a single on-screen window from WindowServer (`nil` if closed/offscreen).
+    /// Reads the live Quartz bounds of a single on-screen, capture-shareable window from WindowServer
+    /// (`nil` if closed, offscreen, invisible, or marked `kCGWindowSharingNone`).
     nonisolated static func liveQuartzWindowBounds(for windowID: CGWindowID) -> CGRect? {
         guard let list = CGWindowListCopyWindowInfo(.optionIncludingWindow, windowID) as? [[String: Any]],
-              let info = list.first,
-              (info[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true,
+              let info = list.first
+        else {
+            return nil
+        }
+        return parseLiveQuartzWindowBounds(info)
+    }
+
+    nonisolated static func parseLiveQuartzWindowBounds(_ info: [String: Any]) -> CGRect? {
+        guard (info[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue == true,
               let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
               let bounds = CGRect(dictionaryRepresentation: boundsDict as CFDictionary),
               isFinitePositiveRect(bounds, minimumSide: 2)
         else {
             return nil
         }
-        if let alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, alpha <= 0.01 {
+        if let alpha = (info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue,
+           !alpha.isFinite || alpha <= 0.01 {
+            return nil
+        }
+        if SmartElementDetector.isCaptureExcluded(info) {
             return nil
         }
         return bounds

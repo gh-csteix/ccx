@@ -14,9 +14,10 @@ struct SmartElementDetectorTests {
         layer: Int,
         x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat,
         alpha: Double = 1,
-        owner: String = "App"
+        owner: String = "App",
+        sharingState: Int? = nil
     ) -> [String: Any] {
-        [
+        var dict: [String: Any] = [
             kCGWindowNumber as String: NSNumber(value: id),
             kCGWindowOwnerPID as String: NSNumber(value: pid),
             kCGWindowLayer as String: NSNumber(value: layer),
@@ -24,6 +25,10 @@ struct SmartElementDetectorTests {
             kCGWindowOwnerName as String: owner,
             kCGWindowBounds as String: CGRect(x: x, y: y, width: width, height: height).dictionaryRepresentation,
         ]
+        if let sharingState {
+            dict[kCGWindowSharingState as String] = NSNumber(value: sharingState)
+        }
+        return dict
     }
 
     @Test func filtersOwnProcessSystemLayersTinyAndTransparentWindows() {
@@ -1429,6 +1434,189 @@ struct SmartElementDetectorTests {
         #expect(AXElementReader.boundedAXString(exactLimit as NSString) == exactLimit)
         #expect(AXElementReader.boundedAXString(overLimit as NSString) == nil)
         #expect(AXElementReader.boundedAXString(multibyteOverLimit as NSString) == nil)
+    }
+
+    @Test @MainActor func excludesNonShareableWindowsFromHoverCornersAndSamePIDAXShadowing() {
+        let wechatPID: pid_t = 700
+        let chromePID: pid_t = 800
+        let ncPID: pid_t = 900
+        let primaryHeight: CGFloat = 1000
+        let screenFrame = CGRect(x: 0, y: 0, width: 1512, height: primaryHeight)
+
+        var nanSharingEntry = entry(
+            id: 99,
+            pid: 999,
+            layer: 0,
+            x: 100,
+            y: 100,
+            width: 300,
+            height: 200,
+            owner: "Malformed"
+        )
+        nanSharingEntry[kCGWindowSharingState as String] = NSNumber(value: Double.nan)
+
+        // Z-order (front -> back):
+        // 1. WeChat Settings (shareable, readOnly) at Quartz (40, 40, 300, 300) -> AppKit y=660..960
+        //    (overlaps Chrome's top-left corner at (50, 950))
+        // 2. WeChat Main (non-shareable, sharingState = 0) covering (0, 0, 1000, 800) -> AppKit y=200..1000
+        // 3. WeChat Standalone Chat (shareable, readOnly) at (200, 300, 900, 500) -> AppKit y=200..700
+        //    (x=200..1000 is behind WeChat Main; x=1000..1100 sticks out past WeChat Main)
+        // 4. Chrome (shareable, readWrite, different PID) at (50, 50, 600, 600) -> AppKit y=350..950
+        // 5. Notification Center overlay marked sharingState = 0 (must not enter overlayWindows)
+        // 6. Malformed NaN sharingState (must be dropped completely, not tracked as non-shareable)
+        let list: [[String: Any]] = [
+            entry(
+                id: 1, pid: wechatPID, layer: 0,
+                x: 40, y: 40, width: 300, height: 300,
+                owner: "WeChat", sharingState: Int(CGWindowSharingType.readOnly.rawValue)
+            ),
+            entry(
+                id: 2, pid: wechatPID, layer: 0,
+                x: 0, y: 0, width: 1000, height: 800,
+                owner: "WeChat", sharingState: Int(CGWindowSharingType.none.rawValue)
+            ),
+            entry(
+                id: 3, pid: wechatPID, layer: 0,
+                x: 200, y: 300, width: 900, height: 500,
+                owner: "WeChat", sharingState: Int(CGWindowSharingType.readOnly.rawValue)
+            ),
+            entry(
+                id: 4, pid: chromePID, layer: 0,
+                x: 50, y: 50, width: 600, height: 600,
+                owner: "Google Chrome", sharingState: Int(CGWindowSharingType.readWrite.rawValue)
+            ),
+            entry(
+                id: 5, pid: ncPID, layer: 23,
+                x: 0, y: 0, width: 1512, height: 1000,
+                owner: "Notification Center", sharingState: Int(CGWindowSharingType.none.rawValue)
+            ),
+            nanSharingEntry,
+            // Desktop-layer non-shareable window must not pollute nonShareableWindows.
+            entry(
+                id: 6, pid: wechatPID, layer: -20,
+                x: 0, y: 0, width: 1512, height: 1000,
+                owner: "WeChat", sharingState: Int(CGWindowSharingType.none.rawValue)
+            ),
+        ]
+
+        // 1. parseWindowList omits sharingState == 0 and NaN, keeping readOnly (1) and readWrite (2).
+        let parsedList = SmartElementDetector.parseWindowList(
+            list,
+            primaryScreenHeight: primaryHeight,
+            screenFrames: [screenFrame]
+        )
+        #expect(parsedList.map(\.windowID) == [1, 3, 4])
+
+        // 2. parseWindowSnapshot excludes non-shareable windows from both regular and overlay lists
+        //    without running bundle-ID lookups on capture-excluded windows.
+        var lookedUpPIDs: [pid_t] = []
+        let snapshot = SmartElementDetector.parseWindowSnapshot(
+            list,
+            primaryScreenHeight: primaryHeight,
+            screenFrames: [screenFrame],
+            bundleIdentifierResolver: { pid in
+                lookedUpPIDs.append(pid)
+                return pid == ncPID ? "com.apple.notificationcenterui" : "com.example.app"
+            }
+        )
+        #expect(snapshot.windows.map(\.windowID) == [1, 3, 4])
+        #expect(snapshot.overlayWindows.isEmpty)
+        #expect(!lookedUpPIDs.contains(ncPID))
+        #expect(snapshot.nonShareableWindows.count == 1)
+        #expect(snapshot.nonShareableWindows.first?.ownerPID == wechatPID)
+        #expect(snapshot.nonShareableWindows.first?.zOrderIndex == 1)
+
+        // 3. Adaptive corner masking ignores the invisible WeChat Main window so Chrome's unobstructed
+        //    corners are not falsely marked occluded (top-left is occluded by shareable WeChat Settings,
+        //    while top-right at (650, 950) is behind only invisible WeChat Main -> unobstructed!).
+        let chromeFrame = snapshot.windows[2].frame
+        let cornerTarget = SmartElementDetector.matchingWindowCornerTarget(for: chromeFrame, in: snapshot.windows)
+        #expect(cornerTarget?.window.windowID == 4)
+        #expect(cornerTarget?.eligibleCorners.contains(.topRight) == true)
+        #expect(cornerTarget?.eligibleCorners.contains(.topLeft) == false)
+
+        // 4. Hover + Tier 2 AX behavior across all four Z-order/PID combinations.
+        let queriedTargets = OSAllocatedUnfairLock(initialState: [AXQueryWorker.WindowTarget]())
+        let customWorker = AXQueryWorker(
+            excludedPID: ProcessInfo.processInfo.processIdentifier,
+            minimumInterval: 0,
+            queryHandler: { request, _ in
+                if let target = request.targetWindow {
+                    queriedTargets.withLock { $0.append(target) }
+                }
+                return AXQueryWorker.QueryResult(rect: nil, isOverlay: false, timedOut: false)
+            }
+        )
+        let detector = SmartElementDetector(
+            enableAccessibility: true,
+            forceAccessibilityForTesting: true,
+            customAXWorker: customWorker
+        )
+        detector.setDetectedStateForTesting(
+            regularWindows: snapshot.windows,
+            windows: snapshot.windows,
+            fallbackOverlayWindows: [],
+            nonShareableWindows: snapshot.nonShareableWindows
+        )
+
+        // 4a. Over invisible WeChat Main with bare desktop behind it -> no ghost highlight, no AX query.
+        let desktopUnderHidden = detector.hoverLookup(at: CGPoint(x: 900, y: 900))
+        #expect(desktopUnderHidden.windowRect == nil)
+        #expect(desktopUnderHidden.shouldQueryAX == false)
+
+        // 4b. Over WeChat Settings IN FRONT OF invisible WeChat Main -> Tier 1 + Tier 2 AX both active.
+        let settingsFront = detector.hoverLookup(at: CGPoint(x: 100, y: 750))
+        #expect(settingsFront.windowRect == snapshot.windows[0].frame)
+        #expect(settingsFront.shouldQueryAX == true)
+
+        // 4c. Over Chrome (different PID) BEHIND invisible WeChat Main -> passes through cleanly to Chrome.
+        let chromeBehindHidden = detector.hoverLookup(at: CGPoint(x: 500, y: 850))
+        #expect(chromeBehindHidden.windowRect == chromeFrame)
+        #expect(chromeBehindHidden.shouldQueryAX == true)
+
+        // 4d. Over WeChat Standalone Chat (SAME PID) BEHIND invisible WeChat Main:
+        //     - inside overlap (x=500, y=300): Tier 1 highlights Standalone Chat, Tier 2 AX suppressed
+        //       so invisible Main window sub-elements cannot bleed through.
+        let samePIDShadowed = detector.hoverLookup(at: CGPoint(x: 500, y: 300))
+        #expect(samePIDShadowed.windowRect == snapshot.windows[1].frame)
+        #expect(samePIDShadowed.shouldQueryAX == false)
+        detector.requestElementRect(at: CGPoint(x: 500, y: 300)) { _, _, _ in }
+        #expect(queriedTargets.withLock { $0.isEmpty })
+        //     - outside overlap (x=1050, y=300): Tier 2 AX works normally on exposed portion.
+        let samePIDExposed = detector.hoverLookup(at: CGPoint(x: 1050, y: 300))
+        #expect(samePIDExposed.windowRect == snapshot.windows[1].frame)
+        #expect(samePIDExposed.shouldQueryAX == true)
+    }
+
+    @Test func parseLiveQuartzWindowBoundsRejectsNonShareableOffscreenAndTransparentWindows() {
+        let validBounds = CGRect(x: 100, y: 80, width: 640, height: 480)
+        func rawInfo(
+            onscreen: Bool = true,
+            alpha: Double? = 1.0,
+            sharingState: NSNumber? = NSNumber(value: CGWindowSharingType.readOnly.rawValue)
+        ) -> [String: Any] {
+            var dict: [String: Any] = [
+                kCGWindowIsOnscreen as String: NSNumber(value: onscreen),
+                kCGWindowBounds as String: validBounds.dictionaryRepresentation,
+            ]
+            if let alpha {
+                dict[kCGWindowAlpha as String] = NSNumber(value: alpha)
+            }
+            if let sharingState {
+                dict[kCGWindowSharingState as String] = sharingState
+            }
+            return dict
+        }
+
+        #expect(ScreenSnapshotEngine.parseLiveQuartzWindowBounds(rawInfo()) == validBounds)
+        #expect(ScreenSnapshotEngine.parseLiveQuartzWindowBounds(rawInfo(sharingState: NSNumber(value: CGWindowSharingType.readWrite.rawValue))) == validBounds)
+        #expect(ScreenSnapshotEngine.parseLiveQuartzWindowBounds(rawInfo(sharingState: nil)) == validBounds)
+
+        #expect(ScreenSnapshotEngine.parseLiveQuartzWindowBounds(rawInfo(sharingState: NSNumber(value: CGWindowSharingType.none.rawValue))) == nil)
+        #expect(ScreenSnapshotEngine.parseLiveQuartzWindowBounds(rawInfo(sharingState: NSNumber(value: Double.nan))) == nil)
+        #expect(ScreenSnapshotEngine.parseLiveQuartzWindowBounds(rawInfo(onscreen: false)) == nil)
+        #expect(ScreenSnapshotEngine.parseLiveQuartzWindowBounds(rawInfo(alpha: 0.01)) == nil)
+        #expect(ScreenSnapshotEngine.parseLiveQuartzWindowBounds(rawInfo(alpha: .nan)) == nil)
     }
 }
 

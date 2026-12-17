@@ -58,9 +58,19 @@ struct OverlayWindowEntry: Sendable, Equatable {
     let zOrderIndex: Int
 }
 
+/// A visible window marked `kCGWindowSharingNone` that WindowServer omits from captures.
+/// Tracked only to suppress same-PID Tier 2 AX hit-testing when it physically sits above a
+/// shareable window of the same application.
+struct NonShareableWindowEntry: Sendable, Equatable {
+    let ownerPID: pid_t
+    let frame: CGRect
+    let zOrderIndex: Int
+}
+
 struct ParsedWindowSnapshot: Sendable, Equatable {
     let windows: [DetectedWindow]
     let overlayWindows: [OverlayWindowEntry]
+    let nonShareableWindows: [NonShareableWindowEntry]
 }
 
 struct OverlayExtractionResult: Sendable, Equatable {
@@ -171,6 +181,7 @@ public final class SmartElementDetector {
     private var inFlightOverlayWindows: [OverlayWindowEntry] = []
     private var inFlightOverlayGeneration: UInt64 = 0
     private(set) var fallbackOverlayWindows: [OverlayWindowEntry] = []
+    private var nonShareableWindows: [NonShareableWindowEntry] = []
 
     private let excludedPID: pid_t?
     private let excludedWindowIDs: Set<CGWindowID>
@@ -254,6 +265,7 @@ public final class SmartElementDetector {
         inFlightOverlayWindows = []
         inFlightOverlayGeneration = 0
         fallbackOverlayWindows = []
+        nonShareableWindows = parsed.nonShareableWindows
     }
 
     private func rebuildRegularWindowIndex() {
@@ -440,7 +452,8 @@ public final class SmartElementDetector {
         regularWindows: [DetectedWindow],
         windows: [DetectedWindow],
         fallbackOverlayWindows: [OverlayWindowEntry],
-        pendingOverlayWindows: [OverlayWindowEntry] = []
+        pendingOverlayWindows: [OverlayWindowEntry] = [],
+        nonShareableWindows: [NonShareableWindowEntry] = []
     ) {
         snapshotGeneration &+= 1
         self.regularWindows = regularWindows
@@ -448,6 +461,7 @@ public final class SmartElementDetector {
         self.windows = windows
         self.fallbackOverlayWindows = fallbackOverlayWindows
         self.pendingOverlayWindows = pendingOverlayWindows
+        self.nonShareableWindows = nonShareableWindows
         self.inFlightOverlayWindows = []
         self.inFlightOverlayGeneration = 0
     }
@@ -461,11 +475,12 @@ public final class SmartElementDetector {
             return (nil, nil)
         }
 
+        let regularHitIndex = hit.flatMap { regularWindowIndexByID[$0.windowID] }
+
         let overlayFallback: OverlayWindowEntry?
         if fallbackOverlayWindows.isEmpty {
             overlayFallback = nil
         } else {
-            let regularHitIndex = hit.flatMap { regularWindowIndexByID[$0.windowID] }
             overlayFallback = fallbackOverlayWindows.first { entry in
                 guard entry.window.frame.contains(globalPoint) else { return false }
                 if let regularHitIndex {
@@ -475,8 +490,19 @@ public final class SmartElementDetector {
             }
         }
 
+        let isShadowedByHiddenSamePIDWindow: Bool
+        if let hit, let regularHitIndex, !nonShareableWindows.isEmpty {
+            isShadowedByHiddenSamePIDWindow = nonShareableWindows.contains { hidden in
+                hidden.ownerPID == hit.ownerPID
+                    && hidden.zOrderIndex <= regularHitIndex
+                    && hidden.frame.contains(globalPoint)
+            }
+        } else {
+            isShadowedByHiddenSamePIDWindow = false
+        }
+
         let regularTarget: DetectedWindow?
-        if let hit, hit.allowsTier2Refinement, hit.ownerPID != ownPID {
+        if let hit, hit.allowsTier2Refinement, hit.ownerPID != ownPID, !isShadowedByHiddenSamePIDWindow {
             regularTarget = hit
         } else {
             regularTarget = nil
