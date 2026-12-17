@@ -615,4 +615,98 @@ struct SnipOverlayUXTests {
         #expect(session3Views[0].colorFormatForTesting == .hsl)
         #expect(session3Views[1].colorFormatForTesting == .hsl)
     }
+
+    @Test func preferredDisplayIDResolvesInclusiveMaxEdgesAndRespectsSharedBorderAndInitialDisplay() {
+        let primary = ScreenSnapshotEngine.ScreenGeometry(
+            displayID: 1,
+            frame: CGRect(x: 0, y: 0, width: 1512, height: 982),
+            scale: 2
+        )
+        let secondary = ScreenSnapshotEngine.ScreenGeometry(
+            displayID: 2,
+            frame: CGRect(x: -1920, y: -200, width: 1920, height: 1080),
+            scale: 1
+        )
+        let geometries: [CGDirectDisplayID: ScreenSnapshotEngine.ScreenGeometry] = [
+            primary.displayID: primary,
+            secondary.displayID: secondary,
+        ]
+
+        // Outer maxX / maxY edges (right edge & top menu bar) resolve inclusively instead of nil.
+        #expect(SnipCoordinator.preferredDisplayID(for: CGPoint(x: 1512, y: 500), in: geometries) == 1)
+        #expect(SnipCoordinator.preferredDisplayID(for: CGPoint(x: 500, y: 982), in: geometries) == 1)
+        #expect(SnipCoordinator.preferredDisplayID(for: CGPoint(x: 1512, y: 982), in: geometries) == 1)
+        #expect(SnipCoordinator.preferredDisplayID(for: CGPoint(x: -500, y: 880), in: geometries) == 2)
+
+        // Shared border x == 0 belongs strictly to primary (half-open containment wins over inclusive fallback).
+        #expect(SnipCoordinator.preferredDisplayID(for: CGPoint(x: 0, y: 500), in: geometries) == 1)
+        #expect(SnipCoordinator.preferredDisplayID(for: CGPoint(x: -500, y: 200), in: geometries) == 2)
+
+        // Explicit initialSelection displayID takes precedence, and off-display points return nil.
+        #expect(SnipCoordinator.preferredDisplayID(for: CGPoint(x: 1512, y: 982), in: geometries, initialDisplayID: 2) == 2)
+        #expect(SnipCoordinator.preferredDisplayID(for: CGPoint(x: 2000, y: 500), in: geometries) == nil)
+    }
+
+    @Test func switchingToolMidDragCancelsActiveDrawingMovingAndResizingDrags() throws {
+        let view = SnipOverlayView(snapshot: try makeSnapshot(size: CGSize(width: 600, height: 400), scale: 1), topInset: 0)
+        try selectRect(CGRect(x: 40, y: 40, width: 420, height: 300), on: view)
+
+        // 1. Mid-drawing tool switch discards in-flight draft and clears activeDrag.
+        view.setActiveTool(.rectangle)
+        view.mouseDown(with: try makeMouseEvent(type: .leftMouseDown, at: CGPoint(x: 80, y: 80)))
+        view.mouseDragged(with: try makeMouseEvent(type: .leftMouseDragged, at: CGPoint(x: 180, y: 160)))
+        #expect(view.annotations.draft != nil)
+
+        view.setActiveTool(.ellipse)
+        #expect(view.activeTool == .ellipse)
+        #expect(view.annotations.draft == nil)
+        guard case .none = view.activeDrag else {
+            Issue.record("Expected activeDrag == .none after mid-draw tool switch")
+            return
+        }
+        view.mouseDragged(with: try makeMouseEvent(type: .leftMouseDragged, at: CGPoint(x: 220, y: 200)))
+        view.mouseUp(with: try makeMouseEvent(type: .leftMouseUp, at: CGPoint(x: 220, y: 200)))
+        #expect(view.annotations.items.isEmpty)
+        #expect(view.annotations.draft == nil)
+
+        // 2. Mid-move tool switch reverts in-progress move and clears activeDrag.
+        let initialRect = CGRect(x: 100, y: 100, width: 100, height: 80)
+        let rectItem = AnnotationItem(kind: .rectangle(initialRect), style: AnnotationStyle())
+        view.annotations.commit(rectItem)
+        view.setActiveTool(.select)
+
+        // Grab left border away from corner/midpoint handles at (100, 120) and drag +30pt right, then switch tool before mouseUp.
+        view.mouseDown(with: try makeMouseEvent(type: .leftMouseDown, at: CGPoint(x: 100, y: 120)))
+        view.mouseDragged(with: try makeMouseEvent(type: .leftMouseDragged, at: CGPoint(x: 130, y: 120)))
+        #expect(view.annotations.items.first?.boundingBox == initialRect.offsetBy(dx: 30, dy: 0))
+
+        view.setActiveTool(.arrow)
+        #expect(view.activeTool == .arrow)
+        #expect(view.annotations.items.first?.boundingBox == initialRect)
+        guard case .none = view.activeDrag else {
+            Issue.record("Expected activeDrag == .none after mid-move tool switch")
+            return
+        }
+        view.mouseDragged(with: try makeMouseEvent(type: .leftMouseDragged, at: CGPoint(x: 170, y: 120)))
+        view.mouseUp(with: try makeMouseEvent(type: .leftMouseUp, at: CGPoint(x: 170, y: 120)))
+        #expect(view.annotations.items.first?.boundingBox == initialRect)
+
+        // 3. Mid-resize tool switch reverts in-progress resize and clears activeDrag.
+        view.setActiveTool(.select)
+        view.setSelectedAnnotationID(rectItem.id)
+        view.mouseDown(with: try makeMouseEvent(type: .leftMouseDown, at: CGPoint(x: 200, y: 180))) // topRight handle
+        view.mouseDragged(with: try makeMouseEvent(type: .leftMouseDragged, at: CGPoint(x: 260, y: 240)))
+        #expect(view.annotations.items.first?.boundingBox == CGRect(x: 100, y: 100, width: 160, height: 140))
+
+        view.setActiveTool(.pen)
+        #expect(view.activeTool == .pen)
+        #expect(view.annotations.items.first?.boundingBox == initialRect)
+        guard case .none = view.activeDrag else {
+            Issue.record("Expected activeDrag == .none after mid-resize tool switch")
+            return
+        }
+        view.mouseDragged(with: try makeMouseEvent(type: .leftMouseDragged, at: CGPoint(x: 290, y: 260)))
+        view.mouseUp(with: try makeMouseEvent(type: .leftMouseUp, at: CGPoint(x: 290, y: 260)))
+        #expect(view.annotations.items.first?.boundingBox == initialRect)
+    }
 }

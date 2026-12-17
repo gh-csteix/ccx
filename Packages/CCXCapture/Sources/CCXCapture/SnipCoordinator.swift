@@ -59,8 +59,11 @@ public final class SnipCoordinator {
         // share identical display frames and primaryScreenHeight, before overlays appear.
         let geometries = ScreenSnapshotEngine.currentScreenGeometries()
         let mouse = NSEvent.mouseLocation
-        let preferredDisplayID = initialSelection?.displayID
-            ?? geometries.values.first(where: { $0.frame.contains(mouse) })?.displayID
+        let preferredDisplayID = Self.preferredDisplayID(
+            for: mouse,
+            in: geometries,
+            initialDisplayID: initialSelection?.displayID
+        )
         let detector = SmartElementDetector()
         detector.refreshWindowList(screenFrames: geometries.values.map(\.frame))
 
@@ -132,6 +135,26 @@ public final class SnipCoordinator {
                 }
             }
         }
+    }
+
+    /// Resolves the preferred display for `pointerLocation`, preferring strict half-open containment
+    /// and falling back to inclusive edges (matching `SnipOverlayController.matchingSnapshotIndex`).
+    internal nonisolated static func preferredDisplayID(
+        for pointerLocation: CGPoint,
+        in geometries: [CGDirectDisplayID: ScreenSnapshotEngine.ScreenGeometry],
+        initialDisplayID: CGDirectDisplayID? = nil
+    ) -> CGDirectDisplayID? {
+        if let initialDisplayID {
+            return initialDisplayID
+        }
+        let ordered = geometries.values.sorted { $0.displayID < $1.displayID }
+        guard let index = SnipOverlayController.matchingSnapshotIndex(
+            for: pointerLocation,
+            in: ordered.map(\.frame)
+        ) else {
+            return nil
+        }
+        return ordered[index].displayID
     }
 
     /// Races an unstructured `Task` against a wall-clock timeout and caller cancellation.

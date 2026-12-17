@@ -19,6 +19,7 @@ extension SnipOverlayView {
     }
 
     func setActiveTool(_ tool: AnnotationTool) {
+        cancelActiveAnnotationDrag()
         commitInlineTextEditor()
         undoCoalescer.resetScroll()
         activeTool = tool
