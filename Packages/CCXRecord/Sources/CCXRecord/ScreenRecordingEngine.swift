@@ -34,6 +34,8 @@ public final class ScreenRecordingEngine {
     private var activeStreamConfig: SCStreamConfiguration?
     private var activeFrameInterval: CMTime?
     private var isStreamPaused = false
+    private var appliedStreamPaused = false
+    private var streamGeneration: UInt64 = 0
     private var configUpdateTask: Task<Void, Never>?
     private let videoQueue = DispatchQueue(label: "com.lizhichaox.ccx.record-video", qos: .userInitiated)
     private let audioQueue = DispatchQueue(label: "com.lizhichaox.ccx.record-audio", qos: .userInitiated)
@@ -45,7 +47,9 @@ public final class ScreenRecordingEngine {
     private var isStopped: Bool { isStopping || isCancelled }
 
     var onBeforeCreatePipelineForTesting: (@Sendable () async -> Void)?
+    var streamConfigUpdaterForTesting: (@MainActor (SCStreamConfiguration) async throws -> Void)?
     var isStreamPausedForTesting: Bool { isStreamPaused }
+    var appliedStreamPausedForTesting: Bool { appliedStreamPaused }
     var isCancelledForTesting: Bool { isCancelled }
     var gifEncoderForTesting: GifRecordingEncoder? { gifEncoder }
 
@@ -154,6 +158,8 @@ public final class ScreenRecordingEngine {
         activeStreamConfig = nil
         activeFrameInterval = nil
         isStreamPaused = false
+        appliedStreamPaused = false
+        streamGeneration &+= 1
         defer {
             activeFinalizingWriter = nil
             activeFinalizingEncoder = nil
@@ -221,6 +227,8 @@ public final class ScreenRecordingEngine {
         activeStreamConfig = nil
         activeFrameInterval = nil
         isStreamPaused = false
+        appliedStreamPaused = false
+        streamGeneration &+= 1
 
         let activeStream = stream
         let activeHandler = streamOutput
@@ -260,6 +268,7 @@ public final class ScreenRecordingEngine {
         onLimitReached = nil
         onMicrophoneLevel = nil
         onFinalizeProgress = nil
+        streamConfigUpdaterForTesting = nil
         videoWriter?.onError = nil
         videoWriter?.onMicrophoneLevel = nil
         activeFinalizingWriter?.onError = nil
@@ -285,24 +294,50 @@ public final class ScreenRecordingEngine {
     }
 
     private func scheduleStreamThrottleUpdate(paused: Bool) {
-        guard let activeStream = stream,
-              let config = activeStreamConfig,
+        guard let config = activeStreamConfig,
               let normalInterval = activeFrameInterval
         else {
             return
         }
+        let activeStream = stream
+        guard activeStream != nil || streamConfigUpdaterForTesting != nil else { return }
+        let expectedGeneration = streamGeneration
         let runSettings = effectiveSettings
         let previousTask = configUpdateTask
         configUpdateTask = Task { @MainActor [weak self] in
             await previousTask?.value
-            guard let self, !self.isStopped, self.stream === activeStream else { return }
+            guard !Task.isCancelled,
+                  let self,
+                  !self.isStopped,
+                  self.stream === activeStream,
+                  self.streamGeneration == expectedGeneration,
+                  self.isStreamPaused == paused,
+                  self.appliedStreamPaused != paused
+            else {
+                return
+            }
             Self.applyPauseState(
                 paused,
                 to: config,
                 normalFrameInterval: normalInterval,
                 runSettings: runSettings
             )
-            try? await activeStream.updateConfiguration(config)
+            do {
+                if let activeStream {
+                    try await activeStream.updateConfiguration(config)
+                } else if let testUpdater = self.streamConfigUpdaterForTesting {
+                    try await testUpdater(config)
+                } else {
+                    return
+                }
+                if !self.isStopped,
+                   self.stream === activeStream,
+                   self.streamGeneration == expectedGeneration {
+                    self.appliedStreamPaused = paused
+                }
+            } catch {
+                // Leave `appliedStreamPaused` unchanged so a later transition can retry.
+            }
         }
     }
 
@@ -310,6 +345,29 @@ public final class ScreenRecordingEngine {
 
     func prepareOutputPipelineForTesting(for runSettings: RecordingSettings) async throws {
         try await prepareOutputPipeline(for: runSettings)
+    }
+
+    func configureMockStreamForTesting(
+        runSettings: RecordingSettings? = nil,
+        updateConfiguration: @escaping @MainActor (SCStreamConfiguration) async throws -> Void
+    ) {
+        let resolvedSettings = runSettings ?? effectiveSettings
+        effectiveSettings = resolvedSettings
+        let config = Self.makeStreamConfiguration(
+            region: region,
+            targetPixelSize: targetPixelSize,
+            runSettings: resolvedSettings
+        )
+        streamGeneration &+= 1
+        activeStreamConfig = config
+        activeFrameInterval = config.minimumFrameInterval
+        isStreamPaused = false
+        appliedStreamPaused = false
+        streamConfigUpdaterForTesting = updateConfiguration
+    }
+
+    func waitForPendingConfigUpdatesForTesting() async {
+        await configUpdateTask?.value
     }
 
     private func prepareOutputPipeline(for runSettings: RecordingSettings) async throws {
@@ -489,6 +547,8 @@ public final class ScreenRecordingEngine {
         self.activeStreamConfig = config
         self.activeFrameInterval = config.minimumFrameInterval
         self.isStreamPaused = false
+        self.appliedStreamPaused = false
+        self.streamGeneration &+= 1
         self.stream = candidateStream
         self.streamOutput = handler
     }

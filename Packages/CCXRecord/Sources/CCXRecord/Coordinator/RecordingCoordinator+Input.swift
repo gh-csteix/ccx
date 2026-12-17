@@ -49,6 +49,9 @@ extension RecordingCoordinator {
                 }
                 return
             }
+            tearDown(outcome: .cancelled, deleteStagedFile: true)
+            reactivatePreviousApplication(previousApp)
+            return
         }
         tearDown(outcome: .cancelled, deleteStagedFile: true)
     }
@@ -145,7 +148,7 @@ extension RecordingCoordinator {
         guard let matchedScreen else {
             let isInCountdown: Bool
             if case .countdown = phase { isInCountdown = true } else { isInCountdown = false }
-            if (phase == .ready && !isStartingRecording) || isInCountdown {
+            if phase == .ready || isInCountdown {
                 onNotice?(
                     CCXL10n.text("Display Disconnected", zh: "显示器已断开"),
                     "display.trianglebadge.exclamationmark"

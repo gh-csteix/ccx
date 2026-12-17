@@ -35,6 +35,7 @@ final class RecordingControlPanel: NSPanel, NSWindowDelegate {
     private(set) var captureRect: CGRect
     var visibleFrame: CGRect
     private(set) var shadowInvalidationCountForTesting = 0
+    private(set) var makeKeyAndOrderFrontCallCountForTesting = 0
 
     let contentContainer = ArrowCursorContainerView(frame: .zero)
     let readyRow = NSStackView()
@@ -185,6 +186,11 @@ final class RecordingControlPanel: NSPanel, NSWindowDelegate {
     override func invalidateShadow() {
         shadowInvalidationCountForTesting += 1
         super.invalidateShadow()
+    }
+
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        makeKeyAndOrderFrontCallCountForTesting += 1
+        super.makeKeyAndOrderFront(sender)
     }
 
     override func sendEvent(_ event: NSEvent) {

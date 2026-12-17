@@ -325,7 +325,7 @@ public final class RecordingCoordinator {
 
     /// Brings the completed recording HUD forward and gives it key focus when active.
     public func focusCompletedHUDIfPresent() {
-        guard isSessionActive, case .completed = phase, !isSavePanelInFlight else { return }
+        guard isSessionActive, case .completed = phase, !isSavePanelInFlight, !isDiscardConfirmationInFlight else { return }
         controlPanel?.makeKeyAndOrderFront(nil)
     }
 
@@ -420,7 +420,9 @@ public final class RecordingCoordinator {
                 self.engine = nil
                 self.phase = .completed(result)
                 self.refreshChrome()
-                self.controlPanel?.makeKeyAndOrderFront(nil)
+                if !self.isDiscardConfirmationInFlight {
+                    self.controlPanel?.makeKeyAndOrderFront(nil)
+                }
             } catch {
                 guard let self, self.isSessionActive, self.sessionGeneration == generation else { return }
                 self.engine = nil
