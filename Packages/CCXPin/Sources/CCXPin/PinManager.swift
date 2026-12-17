@@ -72,6 +72,7 @@ public final class PinManager {
     private let magnifyRouter = PinMagnifyGestureRouter()
 
     internal var isMagnifyRouterActiveForTesting: Bool { magnifyRouter.isActive }
+    internal var magnifyRouterForTesting: PinMagnifyGestureRouter { magnifyRouter }
 
     public init(clipboardStore: ClipboardStore) {
         self.clipboardStore = clipboardStore
@@ -187,6 +188,13 @@ public final class PinManager {
             }
             guard !self.isBatchUpdatingState else { return }
             self.notifyPinsChanged()
+        }
+        panel.onThumbnailStateChanged = { [weak self] changedPanel in
+            guard let self else { return }
+            if changedPanel.state.isThumbnail {
+                self.magnifyRouter.releaseSessionIfNeeded(for: changedPanel)
+            }
+            self.syncMagnifyRouterState()
         }
         panel.onToolbarWillOpen = { [weak self] openingPanel in
             guard let self else { return }
@@ -540,7 +548,7 @@ public final class PinManager {
 
     private func syncMagnifyRouterState() {
         let hasInteractiveVisiblePin = !arePinsHidden && panels.contains {
-            !$0.didClose && !$0.state.isClickThrough
+            !$0.didClose && !$0.state.isClickThrough && !$0.state.isThumbnail
         }
         magnifyRouter.setActive(hasInteractiveVisiblePin)
     }

@@ -347,6 +347,86 @@ final class PinMagnifyGestureTests: XCTestCase {
         XCTAssertFalse(manager.isMagnifyRouterActiveForTesting)
     }
 
+    func testPinManagerDeactivatesMagnifyRouterForThumbnailsAndReleasesLockedSessionWithoutPinsChanged() throws {
+        let store = makeStore()
+        let manager = PinManager(clipboardStore: store)
+        defer { manager.closeAllPins() }
+
+        var pinsChangedCount = 0
+        manager.onPinsChanged = { pinsChangedCount += 1 }
+
+        let imageA = try makeSolidImage(width: 160, height: 100)
+        XCTAssertTrue(manager.pin(
+            content: .image(imageA, scale: 2),
+            at: CGRect(x: 100, y: 100, width: 80, height: 50),
+            contentIdentity: .text("pin-thumb-a")
+        ))
+        let panelA = try XCTUnwrap(manager.panels.first)
+        XCTAssertTrue(manager.isMagnifyRouterActiveForTesting)
+
+        // Collapsing the sole visible pin to a thumbnail tears down the magnify router without firing onPinsChanged.
+        pinsChangedCount = 0
+        panelA.toggleThumbnail()
+        XCTAssertTrue(panelA.state.isThumbnail)
+        XCTAssertFalse(manager.isMagnifyRouterActiveForTesting)
+        XCTAssertEqual(pinsChangedCount, 0)
+
+        // Restoring from thumbnail re-activates the magnify router without firing onPinsChanged.
+        panelA.toggleThumbnail()
+        XCTAssertFalse(panelA.state.isThumbnail)
+        XCTAssertTrue(manager.isMagnifyRouterActiveForTesting)
+        XCTAssertEqual(pinsChangedCount, 0)
+
+        // Resetting all transforms from thumbnail mode also re-activates the router.
+        panelA.toggleThumbnail()
+        XCTAssertFalse(manager.isMagnifyRouterActiveForTesting)
+        panelA.resetAllTransforms()
+        XCTAssertFalse(panelA.state.isThumbnail)
+        XCTAssertTrue(manager.isMagnifyRouterActiveForTesting)
+        XCTAssertEqual(pinsChangedCount, 0)
+
+        // With a second interactive pin present, collapsing a locked pin releases its session while keeping router active.
+        let imageB = try makeSolidImage(width: 140, height: 120)
+        XCTAssertTrue(manager.pin(
+            content: .image(imageB, scale: 2),
+            at: CGRect(x: 240, y: 100, width: 70, height: 60),
+            contentIdentity: .text("pin-thumb-b")
+        ))
+        let panelB = try XCTUnwrap(manager.panels.last)
+        pinsChangedCount = 0
+
+        manager.magnifyRouterForTesting.lockPanelForTesting(panelA)
+        XCTAssertTrue(manager.magnifyRouterForTesting.lockedPanelForTesting === panelA)
+        panelA.toggleThumbnail()
+        XCTAssertNil(manager.magnifyRouterForTesting.lockedPanelForTesting)
+        XCTAssertTrue(manager.isMagnifyRouterActiveForTesting)
+        XCTAssertEqual(pinsChangedCount, 0)
+
+        // Making the remaining non-thumbnail pin click-through leaves zero interactive non-thumbnail pins -> router inactive.
+        panelB.setClickThrough(true)
+        XCTAssertFalse(manager.isMagnifyRouterActiveForTesting)
+
+        // Unlocking click-through restores router; collapsing B to thumbnail deactivates router again.
+        panelB.setClickThrough(false)
+        XCTAssertTrue(manager.isMagnifyRouterActiveForTesting)
+        pinsChangedCount = 0
+        panelB.toggleThumbnail()
+        XCTAssertFalse(manager.isMagnifyRouterActiveForTesting)
+        XCTAssertEqual(pinsChangedCount, 0)
+
+        // Reopening a closed thumbnail pin keeps the magnify router inactive until it is expanded.
+        manager.closeAllPins()
+        XCTAssertNil(panelA.onThumbnailStateChanged)
+        XCTAssertNil(panelB.onThumbnailStateChanged)
+        XCTAssertTrue(manager.reopenLastClosedPin())
+        let reopened = try XCTUnwrap(manager.panels.first)
+        XCTAssertTrue(reopened.state.isThumbnail)
+        XCTAssertFalse(manager.isMagnifyRouterActiveForTesting)
+
+        reopened.toggleThumbnail()
+        XCTAssertTrue(manager.isMagnifyRouterActiveForTesting)
+    }
+
     func testPinPanelPinchDedupAndScrollSuppressionWithCooldown() throws {
         let image = try makeSolidImage(width: 200, height: 140)
         let panel = PinPanel(

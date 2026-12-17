@@ -30,6 +30,7 @@ public final class PinPanel: NSPanel, NSWindowDelegate {
     var onReopenClosedPin: (() -> Void)?
     var canReopenClosedPinProvider: (() -> Bool)?
     var onStateChanged: ((PinPanel) -> Void)?
+    var onThumbnailStateChanged: ((PinPanel) -> Void)?
     var onToolbarWillOpen: ((PinPanel) -> Void)?
     var onAnnotationStyleChanged: ((AnnotationStyle) -> Void)?
 
@@ -358,6 +359,9 @@ public final class PinPanel: NSPanel, NSWindowDelegate {
 
         if previous?.isClickThrough != state.isClickThrough {
             onStateChanged?(self)
+        }
+        if previous?.isThumbnail != state.isThumbnail {
+            onThumbnailStateChanged?(self)
         }
     }
 
@@ -723,6 +727,7 @@ public final class PinPanel: NSPanel, NSWindowDelegate {
         onReopenClosedPin = nil
         canReopenClosedPinProvider = nil
         onStateChanged = nil
+        onThumbnailStateChanged = nil
         onToolbarWillOpen = nil
         onAnnotationStyleChanged = nil
         return closeHandler

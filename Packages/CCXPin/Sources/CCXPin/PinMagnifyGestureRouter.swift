@@ -125,6 +125,11 @@ final class PinMagnifyGestureRouter {
 
     internal var lockedPanelForTesting: PinPanel? { lockedPanel }
 
+    internal func lockPanelForTesting(_ panel: PinPanel) {
+        lockedPanel = panel
+        lastSessionActivityUptime = uptimeProvider()
+    }
+
     // MARK: - Routing State Machine
 
     @discardableResult
