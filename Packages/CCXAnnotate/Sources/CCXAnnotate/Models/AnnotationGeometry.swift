@@ -302,13 +302,13 @@ extension AnnotationItem {
                 let targetY = safeBounds.map { min(max(point.y, $0.minY), $0.maxY) } ?? point.y
                 let dx = targetX - anchor.x
                 let dy = targetY - anchor.y
-                let signX: CGFloat = dx >= 0 ? 1 : -1
-                let signY: CGFloat = dy >= 0 ? 1 : -1
+                let signX = Self.squareDirectionSign(delta: dx, anchor: anchor.x, minBound: minBoundX, maxBound: maxBoundX)
+                let signY = Self.squareDirectionSign(delta: dy, anchor: anchor.y, minBound: minBoundY, maxBound: maxBoundY)
                 let rawSide = max(abs(dx), abs(dy))
                 let side: CGFloat
                 if let safeBounds {
-                    let availX = dx >= 0 ? max(0, safeBounds.maxX - anchor.x) : max(0, anchor.x - safeBounds.minX)
-                    let availY = dy >= 0 ? max(0, safeBounds.maxY - anchor.y) : max(0, anchor.y - safeBounds.minY)
+                    let availX = signX > 0 ? max(0, safeBounds.maxX - anchor.x) : max(0, anchor.x - safeBounds.minX)
+                    let availY = signY > 0 ? max(0, safeBounds.maxY - anchor.y) : max(0, anchor.y - safeBounds.minY)
                     let maxSide = min(availX, availY)
                     let effectiveMin = min(safeMin, maxSide)
                     side = min(max(rawSide, effectiveMin), maxSide)
@@ -411,13 +411,23 @@ extension AnnotationItem {
         if square {
             let dx = clampedCurrent.x - clampedOrigin.x
             let dy = clampedCurrent.y - clampedOrigin.y
-            let signX: CGFloat = dx >= 0 ? 1 : -1
-            let signY: CGFloat = dy >= 0 ? 1 : -1
+            let signX = Self.squareDirectionSign(
+                delta: dx,
+                anchor: clampedOrigin.x,
+                minBound: safeBounds?.minX,
+                maxBound: safeBounds?.maxX
+            )
+            let signY = Self.squareDirectionSign(
+                delta: dy,
+                anchor: clampedOrigin.y,
+                minBound: safeBounds?.minY,
+                maxBound: safeBounds?.maxY
+            )
             let rawSide = max(abs(dx), abs(dy))
             let side: CGFloat
             if let safeBounds {
-                let availX = dx >= 0 ? max(0, safeBounds.maxX - clampedOrigin.x) : max(0, clampedOrigin.x - safeBounds.minX)
-                let availY = dy >= 0 ? max(0, safeBounds.maxY - clampedOrigin.y) : max(0, clampedOrigin.y - safeBounds.minY)
+                let availX = signX > 0 ? max(0, safeBounds.maxX - clampedOrigin.x) : max(0, clampedOrigin.x - safeBounds.minX)
+                let availY = signY > 0 ? max(0, safeBounds.maxY - clampedOrigin.y) : max(0, clampedOrigin.y - safeBounds.minY)
                 side = min(rawSide, min(availX, availY))
             } else {
                 side = rawSide
@@ -669,6 +679,20 @@ extension AnnotationItem {
             x: min(max(point.x, bounds.minX), bounds.maxX),
             y: min(max(point.y, bounds.minY), bounds.maxY)
         )
+    }
+
+    private static func squareDirectionSign(
+        delta: CGFloat,
+        anchor: CGFloat,
+        minBound: CGFloat?,
+        maxBound: CGFloat?
+    ) -> CGFloat {
+        if delta > 0 { return 1 }
+        if delta < 0 { return -1 }
+        if let minBound, let maxBound {
+            return (maxBound - anchor) >= (anchor - minBound) ? 1 : -1
+        }
+        return 1
     }
 
     private static func oppositeCorner(of rect: CGRect, for handle: AnnotationHandle) -> CGPoint? {

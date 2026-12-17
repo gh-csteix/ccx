@@ -2957,4 +2957,91 @@ struct CCXAnnotateTests {
         let capped = AnnotationItem(kind: .pen(longPoints), style: AnnotationStyle()).sanitized()
         #expect(capped.boundingBox == CGRect(x: 0, y: 10, width: CGFloat(AnnotationItem.maxPolylinePoints - 1), height: 0))
     }
+
+    @Test func shiftConstrainedSquareDrawingAndResizeDoNotCollapseAtMaxBoundsEdges() {
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 150)
+
+        // 1. Drawing anchored on maxX (dx == 0) extends inward (-X) instead of collapsing to 0x0.
+        let fromMaxX = AnnotationItem.constrainedRect(
+            from: CGPoint(x: 200, y: 40),
+            to: CGPoint(x: 200, y: 110),
+            square: true,
+            within: bounds
+        )
+        #expect(fromMaxX == CGRect(x: 130, y: 40, width: 70, height: 70))
+
+        // 2. Drawing anchored on maxY (dy == 0) extends inward (-Y) instead of collapsing to 0x0.
+        let fromMaxY = AnnotationItem.constrainedRect(
+            from: CGPoint(x: 40, y: 150),
+            to: CGPoint(x: 110, y: 150),
+            square: true,
+            within: bounds
+        )
+        #expect(fromMaxY == CGRect(x: 40, y: 80, width: 70, height: 70))
+
+        // 3. Drawing anchored on (maxX, maxY) along either edge expands inward into bounds.
+        let fromTopRightHoriz = AnnotationItem.constrainedRect(
+            from: CGPoint(x: 200, y: 150),
+            to: CGPoint(x: 140, y: 150),
+            square: true,
+            within: bounds
+        )
+        #expect(fromTopRightHoriz == CGRect(x: 140, y: 90, width: 60, height: 60))
+
+        let fromTopRightVert = AnnotationItem.constrainedRect(
+            from: CGPoint(x: 200, y: 150),
+            to: CGPoint(x: 200, y: 90),
+            square: true,
+            within: bounds
+        )
+        #expect(fromTopRightVert == CGRect(x: 140, y: 90, width: 60, height: 60))
+
+        // 4. Drawing anchored on (minX, minY) still expands inward (+X / +Y).
+        let fromMinCorner = AnnotationItem.constrainedRect(
+            from: CGPoint(x: 0, y: 0),
+            to: CGPoint(x: 0, y: 50),
+            square: true,
+            within: bounds
+        )
+        #expect(fromMinCorner == CGRect(x: 0, y: 0, width: 50, height: 50))
+
+        // 5. Corner resize with anchor on maxX (dx == 0) expands inward instead of collapsing.
+        let rightEdgeItem = AnnotationItem(
+            kind: .rectangle(CGRect(x: 140, y: 40, width: 60, height: 60)),
+            style: AnnotationStyle()
+        )
+        let resizedFromMaxX = rightEdgeItem.resized(
+            handle: .topLeft,
+            to: CGPoint(x: 200, y: 120),
+            constrain: true,
+            within: bounds
+        )
+        #expect(resizedFromMaxX.boundingBox == CGRect(x: 120, y: 40, width: 80, height: 80))
+
+        // 6. Corner resize with anchor on maxY (dy == 0) expands inward instead of collapsing.
+        let topEdgeItem = AnnotationItem(
+            kind: .rectangle(CGRect(x: 40, y: 90, width: 60, height: 60)),
+            style: AnnotationStyle()
+        )
+        let resizedFromMaxY = topEdgeItem.resized(
+            handle: .bottomRight,
+            to: CGPoint(x: 120, y: 150),
+            constrain: true,
+            within: bounds
+        )
+        #expect(resizedFromMaxY.boundingBox == CGRect(x: 40, y: 70, width: 80, height: 80))
+
+        // 7. Corner resize anchored at (maxX, maxY) dragged onto the anchor preserves minimumSize inward.
+        let topRightItem = AnnotationItem(
+            kind: .rectangle(CGRect(x: 140, y: 90, width: 60, height: 60)),
+            style: AnnotationStyle()
+        )
+        let resizedAtCorner = topRightItem.resized(
+            handle: .bottomLeft,
+            to: CGPoint(x: 200, y: 150),
+            constrain: true,
+            within: bounds
+        )
+        #expect(resizedAtCorner.boundingBox == CGRect(x: 196, y: 146, width: 4, height: 4))
+    }
 }

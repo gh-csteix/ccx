@@ -351,4 +351,36 @@ struct SelectionStateMachineTests {
         hovering.select(.infinite)
         #expect(hovering.isHovering)
     }
+
+    @Test func squareConstrainedDragAndResizeDoNotCollapseAtMaxEdges() {
+        // 1. Shift-drag anchored on maxX (dx == 0) extends inward (-X) instead of collapsing to 0x0.
+        var fromMaxX = SelectionStateMachine(bounds: bounds)
+        fromMaxX.mouseDown(at: CGPoint(x: 1000, y: 200))
+        fromMaxX.mouseDragged(to: CGPoint(x: 1000, y: 350), constrainSquare: true)
+        #expect(fromMaxX.selectionRect == CGRect(x: 850, y: 200, width: 150, height: 150))
+
+        // 2. Shift-drag anchored on maxY (dy == 0) extends inward (-Y) instead of collapsing to 0x0.
+        var fromMaxY = SelectionStateMachine(bounds: bounds)
+        fromMaxY.mouseDown(at: CGPoint(x: 200, y: 800))
+        fromMaxY.mouseDragged(to: CGPoint(x: 350, y: 800), constrainSquare: true)
+        #expect(fromMaxY.selectionRect == CGRect(x: 200, y: 650, width: 150, height: 150))
+
+        // 3. Shift-drag anchored at (maxX, maxY) moving horizontally along maxY expands inward.
+        var fromCorner = SelectionStateMachine(bounds: bounds)
+        fromCorner.mouseDown(at: CGPoint(x: 1000, y: 800))
+        fromCorner.mouseDragged(to: CGPoint(x: 880, y: 800), constrainSquare: true)
+        #expect(fromCorner.selectionRect == CGRect(x: 880, y: 680, width: 120, height: 120))
+
+        // 4. Shift-constrained corner resize with opposite anchor on maxX stays 1:1 non-collapsed.
+        var resizeMaxX = selected(CGRect(x: 800, y: 200, width: 200, height: 200))
+        resizeMaxX.mouseDown(at: CGPoint(x: 800, y: 400)) // topLeft -> anchor at (1000, 200)
+        resizeMaxX.mouseDragged(to: CGPoint(x: 1000, y: 340), constrainSquare: true)
+        #expect(resizeMaxX.selectionRect == CGRect(x: 860, y: 200, width: 140, height: 140))
+
+        // 5. Shift-constrained corner resize with opposite anchor on maxY stays 1:1 non-collapsed.
+        var resizeMaxY = selected(CGRect(x: 200, y: 600, width: 200, height: 200))
+        resizeMaxY.mouseDown(at: CGPoint(x: 400, y: 600)) // bottomRight -> anchor at (200, 800)
+        resizeMaxY.mouseDragged(to: CGPoint(x: 340, y: 800), constrainSquare: true)
+        #expect(resizeMaxY.selectionRect == CGRect(x: 200, y: 660, width: 140, height: 140))
+    }
 }

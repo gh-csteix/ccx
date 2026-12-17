@@ -367,10 +367,22 @@ public struct SelectionStateMachine: Sendable {
     static func squareConstrainedPoint(from origin: CGPoint, to point: CGPoint, in bounds: CGRect) -> CGPoint {
         let dx = point.x - origin.x
         let dy = point.y - origin.y
-        let signX: CGFloat = dx >= 0 ? 1 : -1
-        let signY: CGFloat = dy >= 0 ? 1 : -1
-        let maxAvailX = dx >= 0 ? (bounds.maxX - origin.x) : (origin.x - bounds.minX)
-        let maxAvailY = dy >= 0 ? (bounds.maxY - origin.y) : (origin.y - bounds.minY)
+        let signX: CGFloat = if dx > 0 {
+            1
+        } else if dx < 0 {
+            -1
+        } else {
+            (bounds.maxX - origin.x) >= (origin.x - bounds.minX) ? 1 : -1
+        }
+        let signY: CGFloat = if dy > 0 {
+            1
+        } else if dy < 0 {
+            -1
+        } else {
+            (bounds.maxY - origin.y) >= (origin.y - bounds.minY) ? 1 : -1
+        }
+        let maxAvailX = signX > 0 ? (bounds.maxX - origin.x) : (origin.x - bounds.minX)
+        let maxAvailY = signY > 0 ? (bounds.maxY - origin.y) : (origin.y - bounds.minY)
         let maxSide = max(0, min(maxAvailX, maxAvailY))
         let side = min(max(abs(dx), abs(dy)), maxSide)
         return CGPoint(x: origin.x + signX * side, y: origin.y + signY * side)
