@@ -74,6 +74,10 @@ final class MenuBarController: NSObject {
         panel?.isVisible == true
     }
 
+    var recentSnipsForTesting: [SnipHistoryEntry] {
+        model.recentSnips
+    }
+
     private struct StatusButtonRenderKey: Equatable {
         let isCountingDown: Bool
         let isPaused: Bool
@@ -439,7 +443,8 @@ final class MenuBarController: NSObject {
         }
     }
 
-    private func showPanel() {
+    func showPanel() {
+        clipboardStore.pruneExpiredHistoryIfDue()
         lastUpdateLayoutKey = currentUpdateLayoutKey()
         syncModel()
         let panel = ensurePanel()

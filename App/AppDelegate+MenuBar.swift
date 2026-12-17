@@ -558,13 +558,21 @@ extension AppDelegate: MenuBarControllerDelegate {
         pinImageOrNotify(image, scale: entry.scale, at: nil, contentIdentity: entry.pinIdentity)
     }
 
-    func menuBarRequestedCopyHistoryEntry(_ entry: SnipHistoryEntry) {
-        guard clipboardStore.history.contains(where: { $0.id == entry.id }) else { return }
+    @discardableResult
+    func copyHistoryEntryFromMenuBar(_ entry: SnipHistoryEntry) -> ClipboardStore.CopyResult {
         let result = clipboardStore.copyHistoryEntry(entry)
-        guard result == .copied else { return showCopyIssue(result) }
+        guard result == .copied else {
+            showCopyIssue(result)
+            return result
+        }
         menuBarController?.refresh()
         settingsController?.updateHasClearableHistory(hasClearableCCXHistory)
         toast.show(CCXL10n.text("Copied to Clipboard", zh: "已拷贝到剪贴板"))
+        return result
+    }
+
+    func menuBarRequestedCopyHistoryEntry(_ entry: SnipHistoryEntry) {
+        _ = copyHistoryEntryFromMenuBar(entry)
     }
 
     func menuBarRequestedSaveHistoryEntry(_ entry: SnipHistoryEntry) {

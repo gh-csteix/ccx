@@ -122,6 +122,15 @@ struct ReleaseNotesView: View {
             return false
         }
     }
+
+    @MainActor
+    static func retryFailedUpdate(release: AppReleaseInfo?, using updateManager: AppUpdateManager) {
+        if release != nil {
+            updateManager.installAvailableUpdate()
+        } else {
+            updateManager.checkForUpdates(userInitiated: true)
+        }
+    }
 }
 
 // MARK: - Header & Footer Chrome
@@ -338,7 +347,7 @@ private struct ReleaseNotesUpdateBanner: View {
                         .fixedSize()
 
                         Button(ReleaseNotesCopy.retryUpdateButton) {
-                            updateManager.installAvailableUpdate()
+                            ReleaseNotesView.retryFailedUpdate(release: release, using: updateManager)
                         }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)

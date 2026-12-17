@@ -601,6 +601,10 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         onChangeHistoryRetention(policy)
     }
 
+    static func configureModalFallbackAlert(_ alert: NSAlert) {
+        alert.window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    }
+
     private func presentConfirmationAlert(
         _ alert: NSAlert,
         completion: @escaping @MainActor (Bool) -> Void
@@ -615,6 +619,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
             }
         } else {
             NSApp.activate()
+            Self.configureModalFallbackAlert(alert)
             let response = alert.runModal()
             isConfirmationSheetPresented = false
             completion(response == .alertSecondButtonReturn)
